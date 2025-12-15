@@ -3,3 +3,6 @@ monai==1.5.1
 pydicom==3.0.1
 itk==5.4.0
 nibabel
+torch>=2.0.0
+TotalSegmentator>=2.0.0
+matplotlib>=3.5.0
