@@ -5,6 +5,7 @@ from pathlib import Path
 import SimpleITK as sitk
 import pydicom
 from datetime import datetime
+from scipy import ndimage
 
 
 def save_mask_as_dicom(mask_nifti_path, output_dicom_folder, reference_dicom_folder, 
@@ -21,6 +22,10 @@ def save_mask_as_dicom(mask_nifti_path, output_dicom_folder, reference_dicom_fol
     """
     # Załaduj maskę NIfTI jako SimpleITK Image
     mask_image = sitk.ReadImage(str(mask_nifti_path))
+    
+    # WAŻNE: Standaryzuj orientację do LPS (DICOM standard)
+    # TotalSegmentator zwraca w RAS, więc konwertujemy na LPS
+    mask_image = sitk.DICOMOrient(mask_image, 'LPS')
     
     # Znajdź pierwszy plik DICOM w folderze referencyjnym (do metadanych)
     reference_dicom_files = sorted(Path(reference_dicom_folder).glob("*"))
@@ -93,6 +98,185 @@ def save_mask_as_dicom(mask_nifti_path, output_dicom_folder, reference_dicom_fol
     
     num_slices = mask_image_uint.GetDepth()
     print(f"  ✓ Zapisano {num_slices} plików DICOM w: {output_dicom_folder}")
+    return True
+
+
+def save_original_with_contours(original_dicom_folder, mask_paths, output_dicom_folder,
+                                series_description="Original with Contours", series_number=2000,
+                                contour_value=None):
+    """
+    Nakłada obrysy segmentacji na oryginalne obrazy DICOM i zapisuje jako nową serię.
+    Zachowuje oryginalne wartości pikseli i metadane DICOM.
+    
+    Args:
+        original_dicom_folder: Folder z oryginalnymi plikami DICOM
+        mask_paths: Lista ścieżek do plików NIfTI z maskami (np. [left_path, right_path])
+        output_dicom_folder: Folder wyjściowy dla plików DICOM z obrysami
+        series_description: Opis serii DICOM
+        series_number: Numer serii DICOM
+        contour_value: Wartość pikseli dla konturów (None = maksymalna wartość obrazu)
+    """
+    # Wczytaj oryginalną serię DICOM
+    print(f"  Wczytuję oryginalne obrazy DICOM...")
+    reader = sitk.ImageSeriesReader()
+    dicom_names = reader.GetGDCMSeriesFileNames(str(original_dicom_folder))
+    
+    if not dicom_names:
+        print(f"  ⚠️  Nie znaleziono serii DICOM w {original_dicom_folder}")
+        return False
+    
+    reader.SetFileNames(dicom_names)
+    reader.MetaDataDictionaryArrayUpdateOn()
+    reader.LoadPrivateTagsOn()
+    original_image = reader.Execute()
+    
+    # WAŻNE: Standaryzuj orientację do LPS (DICOM standard)
+    # To zapewni zgodność z maskami NIfTI z TotalSegmentator
+    original_image = sitk.DICOMOrient(original_image, 'LPS')
+    
+    # Konwertuj do numpy array - zachowaj oryginalne wartości!
+    original_array = sitk.GetArrayFromImage(original_image).copy()  # shape: (Z, Y, X)
+    
+    orig_min = original_array.min()
+    orig_max = original_array.max()
+    
+    # Określ wartość dla konturów - użyj maksymalnej wartości z obrazu
+    # aby kontury były najbardziej widoczne (jak kość w CT)
+    if contour_value is None:
+        contour_value = int(orig_max)
+    
+    print(f"  Zakres wartości oryginalnego obrazu: {orig_min:.0f} do {orig_max:.0f} HU")
+    print(f"  Nakładam obrysy z {len(mask_paths)} masek...")
+    print(f"  Wartość konturów: {contour_value} HU (maksymalna wartość z obrazu)")
+    
+    # Wczytaj i nałóż kontury z każdej maski
+    total_contour_pixels = 0
+    for mask_idx, mask_path in enumerate(mask_paths):
+        if not Path(mask_path).exists():
+            print(f"  ⚠️  Nie znaleziono maski: {mask_path}")
+            continue
+        
+        mask_name = Path(mask_path).stem
+        print(f"  Przetwarzam maskę: {mask_name}")
+            
+        # Wczytaj maskę
+        mask_image = sitk.ReadImage(str(mask_path))
+        
+        # WAŻNE: Standaryzuj orientację maski do LPS (jak oryginał DICOM)
+        # TotalSegmentator zwraca maski w orientacji RAS, która jest lustrzana względem LPS
+        mask_image = sitk.DICOMOrient(mask_image, 'LPS')
+        
+        # Resampleuj maskę do przestrzeni oryginalnego obrazu (jeśli potrzebne)
+        if mask_image.GetSize() != original_image.GetSize():
+            print(f"    Resampluję maskę: {mask_image.GetSize()} -> {original_image.GetSize()}")
+            resampler = sitk.ResampleImageFilter()
+            resampler.SetReferenceImage(original_image)
+            resampler.SetInterpolator(sitk.sitkNearestNeighbor)
+            mask_image = resampler.Execute(mask_image)
+        
+        mask_array = sitk.GetArrayFromImage(mask_image)  # shape: (Z, Y, X)
+        mask_contour_pixels = 0
+        
+        # Dla każdego slice'a znajdź kontury i nałóż na oryginalny obraz
+        for z in range(mask_array.shape[0]):
+            mask_slice = (mask_array[z] > 0).astype(np.uint8)
+            
+            if mask_slice.sum() == 0:  # Brak maski na tym slice'ie
+                continue
+            
+            # Znajdź kontur używając erozji - kontur to różnica między maską a jej erozją
+            # Użyj większej struktury dla grubszych konturów (lepiej widoczne)
+            eroded = ndimage.binary_erosion(mask_slice, structure=np.ones((3, 3)))
+            contour = mask_slice.astype(bool) & ~eroded
+            
+            # Nałóż kontur na oryginalny obraz (nadpisz wartości pikseli)
+            contour_pixels = np.sum(contour)
+            if contour_pixels > 0:
+                original_array[z][contour] = contour_value
+                mask_contour_pixels += contour_pixels
+        
+        total_contour_pixels += mask_contour_pixels
+        print(f"    Dodano {mask_contour_pixels:,} pikseli konturu")
+    
+    if total_contour_pixels == 0:
+        print(f"  ⚠️  UWAGA: Nie znaleziono żadnych konturów!")
+    else:
+        print(f"  ✓ Łącznie dodano {total_contour_pixels:,} pikseli konturów")
+    
+    print(f"  Zapisuję serię DICOM z obrysami...")
+    
+    # Utwórz folder wyjściowy
+    Path(output_dicom_folder).mkdir(parents=True, exist_ok=True)
+    
+    # Generuj nowy Series Instance UID dla całej serii
+    new_series_uid = pydicom.uid.generate_uid()
+    modification_time = datetime.now().strftime("%H%M%S")
+    modification_date = datetime.now().strftime("%Y%m%d")
+    
+    # Zapisz każdy slice z zachowaniem oryginalnych metadanych
+    for i, dicom_file in enumerate(dicom_names):
+        # Wczytaj oryginalny DICOM
+        ds = pydicom.dcmread(dicom_file)
+        
+        # Diagnostyka dla pierwszego pliku
+        if i == 0:
+            print(f"  Info o oryginalnym DICOM:")
+            print(f"    Rozmiar: {ds.Rows}x{ds.Columns}")
+            print(f"    Window Center: {getattr(ds, 'WindowCenter', 'brak')}")
+            print(f"    Window Width: {getattr(ds, 'WindowWidth', 'brak')}")
+            print(f"    Rescale Slope: {getattr(ds, 'RescaleSlope', 'brak')}")
+            print(f"    Rescale Intercept: {getattr(ds, 'RescaleIntercept', 'brak')}")
+            print(f"    Typ danych pikseli: {ds.pixel_array.dtype}")
+            orig_pixel_range = f"{ds.pixel_array.min()} do {ds.pixel_array.max()}"
+            print(f"    Zakres surowych pikseli: {orig_pixel_range}")
+        
+        # KLUCZOWE: Konwertuj wartości HU z powrotem na surowe wartości pikseli
+        # SimpleITK zwraca dane w HU, ale DICOM PixelData potrzebuje surowych wartości
+        slope = float(getattr(ds, 'RescaleSlope', 1))
+        intercept = float(getattr(ds, 'RescaleIntercept', 0))
+        
+        # Formuła: HU = slope * raw + intercept
+        # Więc: raw = (HU - intercept) / slope
+        raw_pixel_data = ((original_array[i] - intercept) / slope).astype(ds.pixel_array.dtype)
+        
+        # Zamień dane pikseli na obraz z konturami
+        ds.PixelData = raw_pixel_data.tobytes()
+        
+        # Zaktualizuj metadane serii (aby Weasis rozpoznał jako jedną serię)
+        ds.SeriesInstanceUID = new_series_uid
+        ds.SeriesNumber = series_number
+        ds.SeriesDescription = series_description
+        ds.SeriesDate = modification_date
+        ds.SeriesTime = modification_time
+        
+        # Oznacz jako obraz pochodny
+        ds.ImageType = ['DERIVED', 'SECONDARY']
+        
+        # Wygeneruj nowy SOP Instance UID (unikalny dla każdego pliku)
+        ds.SOPInstanceUID = pydicom.uid.generate_uid()
+        
+        # Instance Number (kolejność w serii)
+        ds.InstanceNumber = i + 1
+        
+        # WAŻNE: Zachowaj wszystkie tagi związane z wyświetlaniem i konwersją wartości
+        # Window Center i Window Width dla prawidłowego wyświetlania
+        if not hasattr(ds, 'WindowCenter'):
+            ds.WindowCenter = 40  # Typowe dla brzucha
+        if not hasattr(ds, 'WindowWidth'):
+            ds.WindowWidth = 400  # Typowe dla brzucha
+        
+        # Rescale Slope i Intercept są KLUCZOWE dla konwersji do HU
+        # Bez nich wartości pikseli nie są poprawnie interpretowane
+        if not hasattr(ds, 'RescaleSlope'):
+            ds.RescaleSlope = 1
+        if not hasattr(ds, 'RescaleIntercept'):
+            ds.RescaleIntercept = -1024  # Typowe dla CT
+        
+        # Zapisz plik
+        output_filename = Path(output_dicom_folder) / f"contour_{i:04d}.dcm"
+        ds.save_as(str(output_filename), write_like_original=True)
+    
+    print(f"  ✓ Zapisano {len(dicom_names)} plików DICOM z obrysami w: {output_dicom_folder}")
     return True
 
 
@@ -169,6 +353,18 @@ if __name__ == "__main__":
                 data_folder,
                 series_description="Right Adrenal Gland Segmentation",
                 series_number=1002
+            )
+            
+            # Zapisz oryginalne obrazy z nałożonymi obrysami
+            print(f"\nTworzenie kopii oryginalnych obrazów z obrysami...")
+            contours_dicom_folder = dicom_output_base / "original_with_contours"
+            
+            save_original_with_contours(
+                original_dicom_folder=data_folder,
+                mask_paths=[left_path, right_path],
+                output_dicom_folder=contours_dicom_folder,
+                series_description="CT with Adrenal Gland Contours",
+                series_number=2000
             )
         else:
             print(f"\n⚠️  Nie znaleziono plików wynikowych")
