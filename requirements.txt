@@ -1,9 +1,8 @@
-numpy==2.3.5
-scipy>=1.9.0
-monai==1.5.1
-pydicom==3.0.1
-itk==5.4.0
-nibabel
-torch>=2.0.0
-TotalSegmentator>=2.0.0
-matplotlib>=3.5.0
+numpy==2.4.2
+torch==2.10.0
+torchvision==0.25.0
+monai[ignite,fire,itk,nibabel,pydicom,matplotlib,scipy,huggingface-hub]==1.5.1
+matplotlib==3.10.8
+ipywidgets==8.1.8
+ipykernel>=7.1.0
+requests>=2.32.5
