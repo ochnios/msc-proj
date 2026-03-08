@@ -8,3 +8,4 @@ ipykernel>=7.1.0
 requests>=2.32.5
 pyvista[jupyter]>=0.46.5
 TotalSegmentator>=2.12.0
+moosez>=3.1.5
