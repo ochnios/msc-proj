@@ -1,39 +1,69 @@
-from __future__ import annotations
+"""Segmentation enhance pipeline"""
 
 import argparse
 from pathlib import Path
+from typing import Optional
 
-import matplotlib.pyplot as plt
 import numpy as np
 import SimpleITK as sitk
-from radiomics import featureextractor, firstorder, glcm
+from numpy.core.fromnumeric import nonzero
+from scipy.ndimage import binary_dilation, generate_binary_structure
+from radiomics import featureextractor
 
 
-#DEFAULT_LABEL_IDS = [8, 9]  # adrenal glands in TotalSegmentator
-DEFAULT_LABEL_IDS = [5]  # liver
-DEFAULT_CASE_PREFIX = "BDMAP_00001123"
-DEFAULT_CROPS_DIR = Path("outputs/label_crops")
-DEFAULT_OUTPUT_DIR = Path("outputs/label_enhance")
+DEFAULT_LABEL_IDS = [8, 9]  # adrenal glands in TotalSegmentator
+DEFAULT_OUTPUT_ROOT = Path("outputs")
+DEFAULT_MARGIN_MM = 5.0
+CROP_PAD_VOXELS = 3
+NORM_P_LOW = 0.5
+NORM_P_HIGH = 99.5
 FEATURE_NAMES = (
-    "entropy",
-    "homogeneity",
+    "sumentropy",
     "density",
-    "log",
-    "gradient",
-    "localcontrast",
+    "rootmeansquared",
+    "gldm_glnu",
+    "glrlm_glnu",
 )
 
-# Voxel-based texture settings tuned for small adrenal ROI.
+RADIOMICS_FEATURE_SPECS = {
+    "sumentropy": {
+        "feature_class": "glcm",
+        "feature_name": "SumEntropy",
+        "log_label": "SumEntropy",
+    },
+    "rootmeansquared": {
+        "feature_class": "firstorder",
+        "feature_name": "RootMeanSquared",
+        "log_label": "RootMeanSquared",
+    },
+    "gldm_glnu": {
+        "feature_class": "gldm",
+        "feature_name": "GrayLevelNonUniformity",
+        "log_label": "GLDM GrayLevelNonUniformity",
+    },
+    "glrlm_glnu": {
+        "feature_class": "glrlm",
+        "feature_name": "GrayLevelNonUniformity",
+        "log_label": "GLRLM GrayLevelNonUniformity",
+    },
+}
+
 DEFAULT_RADIOMICS_SETTINGS = {
-    "binWidth": 10,
-    "kernelRadius": 1,
+    "binWidth": 25,
+    "kernelRadius": 2,
     "maskedKernel": True,
     "label": 1,
     "force2D": False,
 }
 
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
 def strip_nii_suffix(path: Path) -> str:
+    """Return filename without .nii or .nii.gz suffix."""
     name = path.name
     if name.endswith(".nii.gz"):
         return name[:-7]
@@ -43,6 +73,7 @@ def strip_nii_suffix(path: Path) -> str:
 
 
 def np_to_sitk_with_ref(arr: np.ndarray, reference: sitk.Image) -> sitk.Image:
+    """Convert a numpy array to a SimpleITK image with copied metadata."""
     out = sitk.GetImageFromArray(arr)
     out.CopyInformation(reference)
     return out
@@ -50,12 +81,17 @@ def np_to_sitk_with_ref(arr: np.ndarray, reference: sitk.Image) -> sitk.Image:
 
 def normalize_inside_mask(
     arr: np.ndarray,
-    mask: np.ndarray,
+    stats_mask: np.ndarray,
+    output_mask: Optional[np.ndarray] = None,
     p_low: float = 1.0,
     p_high: float = 99.0,
 ) -> tuple[np.ndarray, dict]:
+    """Normalize values by mask percentiles and write into output mask."""
+    if output_mask is None:
+        output_mask = stats_mask
+
     out = np.zeros_like(arr, dtype=np.float32)
-    vals = arr[mask]
+    vals = arr[stats_mask]
     if vals.size == 0:
         return out, {"n_voxels": 0}
 
@@ -66,7 +102,7 @@ def normalize_inside_mask(
         hi = float(vals.max())
     denom = hi - lo
     if denom <= 0:
-        out[mask] = 1.0
+        out[output_mask] = 1.0
         return out, {
             "n_voxels": int(vals.size),
             "min": float(vals.min()),
@@ -77,7 +113,7 @@ def normalize_inside_mask(
 
     clipped = np.clip(arr, lo, hi)
     norm = (clipped - lo) / denom
-    out[mask] = norm[mask].astype(np.float32)
+    out[output_mask] = norm[output_mask].astype(np.float32)
     return out, {
         "n_voxels": int(vals.size),
         "min": float(vals.min()),
@@ -87,19 +123,18 @@ def normalize_inside_mask(
     }
 
 
-def pick_homogeneity_feature() -> str:
-    available = set(glcm.RadiomicsGLCM.getFeatureNames().keys())
-    # Prefer IDMN/IDM-like features as homogeneity proxies.
-    candidates = ["Idmn", "Idn", "Idm", "InverseVariance", "JointEnergy"]
-    for name in candidates:
-        if name in available:
-            return name
-    raise RuntimeError(
-        f"No expected homogeneity-like GLCM feature found. Available: {sorted(available)}"
-    )
+def keep_values_inside_mask(
+    arr: np.ndarray,
+    output_mask: np.ndarray,
+) -> np.ndarray:
+    """Keep original values inside the mask and zero elsewhere."""
+    out = np.zeros_like(arr, dtype=np.float32)
+    out[output_mask] = arr[output_mask].astype(np.float32)
+    return out
 
 
 def resolve_features(features: list[str]) -> list[str]:
+    """Validate and deduplicate requested feature names."""
     resolved: list[str] = []
     for name in features:
         normalized = name.lower()
@@ -111,6 +146,61 @@ def resolve_features(features: list[str]) -> list[str]:
     return resolved
 
 
+# ---------------------------------------------------------------------------
+# Mask & crop helpers
+# ---------------------------------------------------------------------------
+
+
+def dilate_mask_mm(
+    mask: np.ndarray,
+    spacing_zyx: tuple[float, ...],
+    margin_mm: float,
+) -> np.ndarray:
+    """Dilate a binary mask by an approximate physical margin."""
+    min_spacing = min(spacing_zyx)
+    iterations = max(1, int(np.ceil(margin_mm / min_spacing)))
+    struct = generate_binary_structure(3, 1)
+    return binary_dilation(mask, structure=struct, iterations=iterations).astype(np.bool_)
+
+
+def compute_crop_region(
+    mask_arr: np.ndarray,
+    volume_shape: tuple[int, ...],
+    pad_voxels: int = 3,
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Return padded bounding box as (index_zyx, size_zyx)."""
+    coords = np.argwhere(mask_arr)
+    mins = np.maximum(coords.min(axis=0) - pad_voxels, 0)
+    maxs = np.minimum(coords.max(axis=0) + 1 + pad_voxels, np.array(volume_shape))
+    index_zyx = tuple(int(x) for x in mins)
+    size_zyx = tuple(int(maxs[i] - mins[i]) for i in range(3))
+    return index_zyx, size_zyx
+
+
+def crop_sitk(
+    image: sitk.Image,
+    index_zyx: tuple[int, ...],
+    size_zyx: tuple[int, ...],
+) -> sitk.Image:
+    """Crop a SimpleITK image using zyx indices and sizes."""
+    return sitk.RegionOfInterest(image, list(reversed(size_zyx)), list(reversed(index_zyx)))
+
+
+def crop_numpy(
+    arr: np.ndarray,
+    index_zyx: tuple[int, ...],
+    size_zyx: tuple[int, ...],
+) -> np.ndarray:
+    """Crop a numpy volume using zyx indices and sizes."""
+    slices = tuple(slice(index_zyx[i], index_zyx[i] + size_zyx[i]) for i in range(3))
+    return arr[slices].copy()
+
+
+# ---------------------------------------------------------------------------
+# Feature computation
+# ---------------------------------------------------------------------------
+
+
 def run_voxel_feature(
     image: sitk.Image,
     mask: sitk.Image,
@@ -118,11 +208,10 @@ def run_voxel_feature(
     feature_name: str,
     settings: dict,
 ) -> tuple[str, sitk.Image]:
+    """Run a single voxel-based PyRadiomics feature and return image output."""
     extractor = featureextractor.RadiomicsFeatureExtractor(**settings)
     extractor.disableAllFeatures()
     extractor.enableImageTypeByName("Original")
-    #extractor.enableImageTypeByName("LoG", customArgs={"sigma": [1.0, 2.0, 3.0]})
-    #extractor.enableImageTypeByName("Wavelet")
     extractor.enableFeaturesByName(**{feature_class: [feature_name]})
 
     result = extractor.execute(image, mask, voxelBased=True)
@@ -130,102 +219,275 @@ def run_voxel_feature(
     if not image_results:
         raise RuntimeError(f"No voxel image returned for {feature_class}.{feature_name}")
 
-    # Usually only one image result exists; fallback to first image if key format differs.
     key = next(iter(image_results.keys()))
-    return key, image_results[key]
+    voxel_img = image_results[key]
+    # Pyradiomics voxel maps may be trimmed by the kernel radius;
+    # resample back onto the input grid so downstream sizes always match.
+    if voxel_img.GetSize() != image.GetSize():
+        voxel_img = sitk.Resample(
+            voxel_img, image, sitk.Transform(), sitk.sitkNearestNeighbor, 0.0,
+        )
+    return key, voxel_img
 
 
-def compute_log_abs_max(
+def compute_radiomics_map(
+    feature_id: str,
     image: sitk.Image,
-    sigmas: list[float],
-) -> np.ndarray:
-    if not sigmas:
-        raise ValueError("At least one LoG sigma must be provided.")
-    responses: list[np.ndarray] = []
-    for sigma in sigmas:
-        if sigma <= 0:
-            raise ValueError(f"LoG sigma must be positive, got {sigma}")
-        # LoG is signed; abs response is usually better for human visibility.
-        log_img = sitk.LaplacianRecursiveGaussian(image, sigma=float(sigma))
-        responses.append(np.abs(sitk.GetArrayFromImage(log_img).astype(np.float32)))
-    stacked = np.stack(responses, axis=0)
-    return stacked.max(axis=0).astype(np.float32)
+    mask: sitk.Image,
+    settings: dict,
+) -> tuple[np.ndarray, str]:
+    """Compute one configured radiomics map and return array plus feature key."""
+    spec = RADIOMICS_FEATURE_SPECS[feature_id]
+    print("Selected", spec["feature_class"], "feature:", spec["log_label"])
+    try:
+        map_key, map_img = run_voxel_feature(
+            image=image,
+            mask=mask,
+            feature_class=spec["feature_class"],
+            feature_name=spec["feature_name"],
+            settings=settings,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Failed to compute {spec['feature_class']}.{spec['feature_name']} "
+            f"for '{feature_id}': {exc}"
+        ) from exc
+    map_arr = np.nan_to_num(sitk.GetArrayFromImage(map_img).astype(np.float32))
+    return map_arr, map_key
 
 
-def compute_gradient_magnitude(image: sitk.Image) -> np.ndarray:
-    grad_img = sitk.GradientMagnitude(image)
-    return sitk.GetArrayFromImage(grad_img).astype(np.float32)
+def save_feature_outputs(
+    output_dir: Path,
+    base: str,
+    labels_token: str,
+    feature_name: str,
+    raw_arr: np.ndarray,
+    norm_arr: np.ndarray,
+    analysis_mask_arr: np.ndarray,
+    reference_image: sitk.Image,
+) -> tuple[Path, Path]:
+    """Save raw and normalized feature maps and return their paths."""
+    raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
+    norm_path = output_dir / f"{base}_{labels_token}_{feature_name}_norm01.nii.gz"
+    raw_masked = keep_values_inside_mask(raw_arr, analysis_mask_arr)
+    sitk.WriteImage(np_to_sitk_with_ref(raw_masked, reference_image), str(raw_path))
+    sitk.WriteImage(np_to_sitk_with_ref(norm_arr, reference_image), str(norm_path))
+    return raw_path, norm_path
 
 
-def compute_local_contrast_abs(image: sitk.Image, sigma: float) -> np.ndarray:
-    if sigma <= 0:
-        raise ValueError(f"Local contrast sigma must be positive, got {sigma}")
-    smooth = sitk.SmoothingRecursiveGaussian(image, sigma=float(sigma))
-    arr = sitk.GetArrayFromImage(image).astype(np.float32)
-    smooth_arr = sitk.GetArrayFromImage(smooth).astype(np.float32)
-    return np.abs(arr - smooth_arr).astype(np.float32)
+def validate_input_paths(image_path: Path, seg_path: Path) -> None:
+    """Ensure required image and segmentation input files exist."""
+    if not image_path.exists():
+        raise FileNotFoundError(f"Image not found: {image_path}")
+    if not seg_path.exists():
+        raise FileNotFoundError(f"Segmentation not found: {seg_path}")
+
+
+def load_full_volumes(
+    image_path: Path,
+    seg_path: Path,
+) -> tuple[sitk.Image, np.ndarray, np.ndarray]:
+    """Load image and segmentation volumes and verify matching shapes."""
+    img_sitk_full = sitk.ReadImage(str(image_path), sitk.sitkFloat32)
+    seg_sitk_full = sitk.ReadImage(str(seg_path), sitk.sitkInt16)
+    img_arr_full = sitk.GetArrayFromImage(img_sitk_full)
+    seg_arr_full = sitk.GetArrayFromImage(seg_sitk_full)
+    if img_arr_full.shape != seg_arr_full.shape:
+        raise ValueError(
+            f"Shape mismatch: image {img_arr_full.shape}, seg {seg_arr_full.shape}"
+        )
+    return img_sitk_full, img_arr_full, seg_arr_full
+
+
+def build_cropped_analysis_inputs(
+    img_sitk_full: sitk.Image,
+    img_arr_full: np.ndarray,
+    seg_arr_full: np.ndarray,
+    labels: list[int],
+    margin_mm: float,
+) -> tuple[sitk.Image, np.ndarray, np.ndarray, np.ndarray, sitk.Image]:
+    """Build ROI masks and return cropped image, arrays, and analysis mask image."""
+    spacing_xyz = img_sitk_full.GetSpacing()  # SimpleITK returns x,y,z
+    spacing_zyx = tuple(reversed(spacing_xyz))
+
+    roi_mask_full = np.isin(seg_arr_full, labels)
+    if not np.any(roi_mask_full):
+        raise ValueError(f"No voxels found for labels {labels}")
+
+    if margin_mm > 0:
+        analysis_mask_full = dilate_mask_mm(roi_mask_full, spacing_zyx, margin_mm)
+    else:
+        analysis_mask_full = roi_mask_full.copy()
+
+    print("Full image shape (z,y,x):", img_arr_full.shape)
+    print("ROI voxels:", int(roi_mask_full.sum()))
+    print("Analysis mask voxels (dilated):", int(analysis_mask_full.sum()))
+    print("Image spacing (x,y,z):", spacing_xyz)
+
+    index_zyx, size_zyx = compute_crop_region(
+        analysis_mask_full,
+        img_arr_full.shape,
+        pad_voxels=CROP_PAD_VOXELS,
+    )
+    print("Crop index (z,y,x):", index_zyx, " size:", size_zyx)
+
+    img_sitk = crop_sitk(img_sitk_full, index_zyx, size_zyx)
+    img_arr = crop_numpy(img_arr_full, index_zyx, size_zyx)
+    roi_mask_arr = crop_numpy(roi_mask_full, index_zyx, size_zyx)
+    analysis_mask_arr = crop_numpy(analysis_mask_full, index_zyx, size_zyx)
+    mask_sitk = np_to_sitk_with_ref(analysis_mask_arr.astype(np.uint8), img_sitk)
+
+    print("Cropped shape (z,y,x):", img_arr.shape)
+    print("ROI voxels (cropped):", int(roi_mask_arr.sum()))
+    print("Analysis mask voxels (cropped):", int(analysis_mask_arr.sum()))
+    print("Image origin:", img_sitk.GetOrigin())
+    return img_sitk, img_arr, roi_mask_arr, analysis_mask_arr, mask_sitk
+
+
+def process_features_and_save(
+    selected_features: list[str],
+    img_arr: np.ndarray,
+    img_sitk: sitk.Image,
+    mask_sitk: sitk.Image,
+    roi_mask_arr: np.ndarray,
+    analysis_mask_arr: np.ndarray,
+    radiomics_settings: dict,
+    output_dir: Path,
+    base: str,
+    labels_token: str,
+) -> list[Path]:
+    """Compute selected features, normalize, save outputs, and return file paths."""
+    saved_paths: list[Path] = []
+    for feature_name in selected_features:
+        if feature_name == "density":
+            map_arr = img_arr.astype(np.float32)
+            map_key = "original_density"
+        else:
+            map_arr, map_key = compute_radiomics_map(
+                feature_id=feature_name,
+                image=img_sitk,
+                mask=mask_sitk,
+                settings=radiomics_settings,
+            )
+
+        norm_arr, norm_stats = normalize_inside_mask(
+            map_arr,
+            roi_mask_arr,
+            output_mask=analysis_mask_arr,
+            p_low=NORM_P_LOW,
+            p_high=NORM_P_HIGH,
+        )
+        raw_path, norm_path = save_feature_outputs(
+            output_dir=output_dir,
+            base=base,
+            labels_token=labels_token,
+            feature_name=feature_name,
+            raw_arr=map_arr,
+            norm_arr=norm_arr,
+            analysis_mask_arr=analysis_mask_arr,
+            reference_image=img_sitk,
+        )
+        saved_paths.extend([raw_path, norm_path])
+
+        if feature_name == "density":
+            print("Density normalization stats:", norm_stats)
+        else:
+            print(f"{feature_name} map key:", map_key)
+            print(
+                f"{feature_name} range in ROI:",
+                float(map_arr[roi_mask_arr].min()),
+                "->",
+                float(map_arr[roi_mask_arr].max()),
+            )
+            print(f"{feature_name} normalization stats:", norm_stats)
+    return saved_paths
+
+
+def save_mask_outputs(
+    output_dir: Path,
+    base: str,
+    labels_token: str,
+    roi_mask_arr: np.ndarray,
+    analysis_mask_arr: np.ndarray,
+    reference_image: sitk.Image,
+) -> list[Path]:
+    """Save ROI and analysis masks and return their output paths."""
+    roi_path = output_dir / f"{base}_{labels_token}_roi_mask.nii.gz"
+    analysis_path = output_dir / f"{base}_{labels_token}_analysis_mask.nii.gz"
+    sitk.WriteImage(
+        np_to_sitk_with_ref(roi_mask_arr.astype(np.uint8), reference_image), str(roi_path),
+    )
+    sitk.WriteImage(
+        np_to_sitk_with_ref(analysis_mask_arr.astype(np.uint8), reference_image),
+        str(analysis_path),
+    )
+    return [roi_path, analysis_path]
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build and return the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Compute enhancement maps inside segmentation ROI. "
-            "Includes radiomics maps (entropy/homogeneity) and "
-            "visibility-oriented maps (density/log/gradient/localcontrast)."
+            "Compute enhancement maps inside a segmentation ROI with configurable "
+            "margin. Uses original image intensities (no masking) for accurate "
+            "spatial filter responses near boundaries."
         )
     )
-    parser.add_argument("--case-prefix", default=DEFAULT_CASE_PREFIX)
-    parser.add_argument("--crops-dir", type=Path, default=DEFAULT_CROPS_DIR)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument(
+        "--image", type=Path, required=True,
+        help="Path to the original CT volume (.nii.gz).",
+    )
+    parser.add_argument(
+        "--segmentation", type=Path, required=True,
+        help="Path to the segmentation volume (.nii.gz).",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="Output directory. Defaults to outputs/<case_id>.",
+    )
     parser.add_argument("--labels", type=int, nargs="+", default=DEFAULT_LABEL_IDS)
+    parser.add_argument(
+        "--margin-mm", type=float, default=DEFAULT_MARGIN_MM,
+        help="Dilation margin around the segmentation mask (mm). 0 = tight mask only.",
+    )
     parser.add_argument(
         "--features",
         nargs="+",
         default=list(FEATURE_NAMES),
         help=(
-            "Feature maps to extract: entropy, homogeneity, density, "
-            "log, gradient, localcontrast."
+            "Feature maps to extract: sumentropy, density, rootmeansquared, "
+            "gldm_glnu, glrlm_glnu."
         ),
     )
     parser.add_argument(
         "--bin-width",
         type=float,
         default=float(DEFAULT_RADIOMICS_SETTINGS["binWidth"]),
-        help="PyRadiomics bin width (smaller values may improve subtle lesion visibility).",
+        help="PyRadiomics bin width.",
     )
     parser.add_argument(
         "--kernel-radius",
         type=int,
         default=int(DEFAULT_RADIOMICS_SETTINGS["kernelRadius"]),
-        help="PyRadiomics voxel kernel radius (smaller values preserve tiny lesions).",
+        help="PyRadiomics voxel kernel radius.",
     )
-    parser.add_argument(
-        "--log-sigmas",
-        type=float,
-        nargs="+",
-        default=[0.8, 1.2, 1.6],
-        help="LoG sigmas (mm). Uses max absolute response across scales.",
-    )
-    parser.add_argument(
-        "--local-contrast-sigma",
-        type=float,
-        default=1.2,
-        help="Gaussian sigma (mm) for local contrast map: abs(I - Gaussian(I)).",
-    )
-    parser.add_argument(
-        "--preview-z-mm",
-        type=float,
-        default=None,
-        help=(
-            "Physical Z coordinate in mm for preview slice. "
-            "Nearest available axial slice is used."
-        ),
-    )
-    parser.add_argument("--plot", action="store_true", help="Show quick QA figure.")
     return parser
 
 
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+
 def main() -> None:
+    """Run the CLI pipeline for ROI-based segmentation enhancement maps."""
     args = build_parser().parse_args()
     labels = list(args.labels)
     selected_features = resolve_features(list(args.features))
@@ -234,224 +496,62 @@ def main() -> None:
     radiomics_settings["binWidth"] = float(args.bin_width)
     radiomics_settings["kernelRadius"] = int(args.kernel_radius)
 
-    masked_crop_path = args.crops_dir / f"{args.case_prefix}_labels-{labels_token}_masked_crop.nii.gz"
-    seg_crop_path = args.crops_dir / f"{args.case_prefix}_labels-{labels_token}_seg_crop.nii.gz"
-    output_dir = args.output_dir
+    image_path: Path = args.image
+    seg_path: Path = args.segmentation
+    case_id = strip_nii_suffix(image_path)
+    output_dir: Path = args.output_dir or (DEFAULT_OUTPUT_ROOT / case_id)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Masked crop:", masked_crop_path.resolve())
-    print("Seg crop:", seg_crop_path.resolve())
+    print("Image:", image_path.resolve())
+    print("Segmentation:", seg_path.resolve())
     print("Output dir:", output_dir.resolve())
     print("Label IDs:", labels)
+    print("Margin:", args.margin_mm, "mm")
     print("Selected features:", selected_features)
     print("Radiomics settings:", radiomics_settings)
-    if "log" in selected_features:
-        print("LoG sigmas (mm):", [float(x) for x in args.log_sigmas])
-    if "localcontrast" in selected_features:
-        print("Local contrast sigma (mm):", float(args.local_contrast_sigma))
+    validate_input_paths(image_path, seg_path)
+    img_sitk_full, img_arr_full, seg_arr_full = load_full_volumes(image_path, seg_path)
+    img_sitk, img_arr, roi_mask_arr, analysis_mask_arr, mask_sitk = build_cropped_analysis_inputs(
+        img_sitk_full=img_sitk_full,
+        img_arr_full=img_arr_full,
+        seg_arr_full=seg_arr_full,
+        labels=labels,
+        margin_mm=args.margin_mm,
+    )
 
-    if not masked_crop_path.exists():
-        raise FileNotFoundError(f"Masked crop not found: {masked_crop_path}")
-    if not seg_crop_path.exists():
-        raise FileNotFoundError(f"Seg crop not found: {seg_crop_path}")
+    # Free full arrays after crop; everything below uses cropped data only.
+    del img_arr_full, seg_arr_full
 
-    img_sitk = sitk.ReadImage(str(masked_crop_path), sitk.sitkFloat32)
-    seg_sitk = sitk.ReadImage(str(seg_crop_path), sitk.sitkInt16)
-
-    img_arr = sitk.GetArrayFromImage(img_sitk)  # z,y,x
-    seg_arr = sitk.GetArrayFromImage(seg_sitk)
-
-    if img_arr.shape != seg_arr.shape:
-        raise ValueError(f"Shape mismatch: image {img_arr.shape}, seg {seg_arr.shape}")
-
-    roi_mask_arr = np.isin(seg_arr, labels)
-    if not np.any(roi_mask_arr):
-        raise ValueError(f"No voxels found for labels {labels}")
-
-    mask_sitk = np_to_sitk_with_ref(roi_mask_arr.astype(np.uint8), seg_sitk)
-
-    print("Image shape (z,y,x):", img_arr.shape)
-    print("ROI voxels:", int(roi_mask_arr.sum()))
-    print("Image spacing:", img_sitk.GetSpacing())
-    print("Image origin:", img_sitk.GetOrigin())
-
-    raw_maps: dict[str, np.ndarray] = {}
-    norm_maps: dict[str, np.ndarray] = {}
-    norm_stats: dict[str, dict] = {}
-    homogeneity_feature: str | None = None
-
-    if "entropy" in selected_features:
-        firstorder_available = set(firstorder.RadiomicsFirstOrder.getFeatureNames().keys())
-        if "Entropy" not in firstorder_available:
-            raise RuntimeError(
-                f"Entropy not available in firstorder features: {sorted(firstorder_available)}"
-            )
-        print("Selected firstorder feature:", "Entropy")
-        entropy_key, entropy_img = run_voxel_feature(
-            image=img_sitk,
-            mask=mask_sitk,
-            feature_class="firstorder",
-            feature_name="Entropy",
-            settings=radiomics_settings,
+    if args.margin_mm > 0:
+        base = f"{case_id}-margin-{args.margin_mm:g}mm"
+    else:
+        base = case_id
+    saved_paths = process_features_and_save(
+        selected_features=selected_features,
+        img_arr=img_arr,
+        img_sitk=img_sitk,
+        mask_sitk=mask_sitk,
+        roi_mask_arr=roi_mask_arr,
+        analysis_mask_arr=analysis_mask_arr,
+        radiomics_settings=radiomics_settings,
+        output_dir=output_dir,
+        base=base,
+        labels_token=labels_token,
+    )
+    saved_paths.extend(
+        save_mask_outputs(
+            output_dir=output_dir,
+            base=base,
+            labels_token=labels_token,
+            roi_mask_arr=roi_mask_arr,
+            analysis_mask_arr=analysis_mask_arr,
+            reference_image=img_sitk,
         )
-        entropy_arr = sitk.GetArrayFromImage(entropy_img).astype(np.float32)
-        raw_maps["entropy"] = entropy_arr
-        norm_maps["entropy"], norm_stats["entropy"] = normalize_inside_mask(
-            entropy_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("Entropy map key:", entropy_key)
-        print(
-            "Entropy range in ROI:",
-            float(entropy_arr[roi_mask_arr].min()),
-            "->",
-            float(entropy_arr[roi_mask_arr].max()),
-        )
-        print("Entropy normalization stats:", norm_stats["entropy"])
-
-    if "homogeneity" in selected_features:
-        homogeneity_feature = pick_homogeneity_feature()
-        print("Selected GLCM homogeneity-like feature:", homogeneity_feature)
-        hom_key, hom_img = run_voxel_feature(
-            image=img_sitk,
-            mask=mask_sitk,
-            feature_class="glcm",
-            feature_name=homogeneity_feature,
-            settings=radiomics_settings,
-        )
-        hom_arr = sitk.GetArrayFromImage(hom_img).astype(np.float32)
-        raw_maps["homogeneity"] = hom_arr
-        norm_maps["homogeneity"], norm_stats["homogeneity"] = normalize_inside_mask(
-            hom_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("Homogeneity map key:", hom_key)
-        print(
-            "Homogeneity range in ROI:",
-            float(hom_arr[roi_mask_arr].min()),
-            "->",
-            float(hom_arr[roi_mask_arr].max()),
-        )
-        print("Homogeneity normalization stats:", norm_stats["homogeneity"])
-
-    if "density" in selected_features:
-        # "Density" map is based on original HU values in the masked crop.
-        density_arr = img_arr.astype(np.float32)
-        raw_maps["density"] = density_arr
-        norm_maps["density"], norm_stats["density"] = normalize_inside_mask(
-            density_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("Density normalization stats:", norm_stats["density"])
-
-    if "log" in selected_features:
-        log_arr = compute_log_abs_max(img_sitk, [float(x) for x in args.log_sigmas])
-        raw_maps["log"] = log_arr
-        norm_maps["log"], norm_stats["log"] = normalize_inside_mask(
-            log_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("LoG normalization stats:", norm_stats["log"])
-
-    if "gradient" in selected_features:
-        grad_arr = compute_gradient_magnitude(img_sitk)
-        raw_maps["gradient"] = grad_arr
-        norm_maps["gradient"], norm_stats["gradient"] = normalize_inside_mask(
-            grad_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("Gradient normalization stats:", norm_stats["gradient"])
-
-    if "localcontrast" in selected_features:
-        local_arr = compute_local_contrast_abs(img_sitk, float(args.local_contrast_sigma))
-        raw_maps["localcontrast"] = local_arr
-        norm_maps["localcontrast"], norm_stats["localcontrast"] = normalize_inside_mask(
-            local_arr, roi_mask_arr, p_low=0.5, p_high=99.5
-        )
-        print("Local contrast normalization stats:", norm_stats["localcontrast"])
-
-    base = strip_nii_suffix(masked_crop_path)
-
-    saved_paths: list[Path] = []
-    for feature_name in selected_features:
-        raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
-        norm_path = output_dir / f"{base}_{labels_token}_{feature_name}_norm01.nii.gz"
-        sitk.WriteImage(np_to_sitk_with_ref(raw_maps[feature_name], img_sitk), str(raw_path))
-        sitk.WriteImage(np_to_sitk_with_ref(norm_maps[feature_name], img_sitk), str(norm_path))
-        saved_paths.extend([raw_path, norm_path])
+    )
 
     print("Saved:")
     for saved_path in saved_paths:
         print(" -", saved_path.resolve())
-
-    if args.plot:
-        z_positions_mm = np.array(
-            [
-                img_sitk.TransformIndexToPhysicalPoint((0, 0, int(k)))[2]
-                for k in range(img_arr.shape[0])
-            ],
-            dtype=np.float32,
-        )
-        if args.preview_z_mm is None:
-            z = img_arr.shape[0] // 2
-            requested_z_mm = float(z_positions_mm[z])
-        else:
-            requested_z_mm = float(args.preview_z_mm)
-            z = int(np.argmin(np.abs(z_positions_mm - requested_z_mm)))
-        selected_z_mm = float(z_positions_mm[z])
-        print(
-            "Preview slice:",
-            {
-                "requested_z_mm": requested_z_mm,
-                "selected_index": z,
-                "selected_z_mm": selected_z_mm,
-            },
-        )
-
-        n_panels = 1 + len(selected_features)
-        # Use a grid layout so each panel stays readable when many features are shown.
-        max_cols = 3
-        ncols = min(max_cols, n_panels)
-        nrows = int(np.ceil(n_panels / ncols))
-        fig, axes = plt.subplots(nrows, ncols, figsize=(5.0 * ncols, 4.8 * nrows))
-        axes = np.atleast_1d(axes).ravel()
-
-        axes[0].imshow(img_arr[z], cmap="gray")
-        axes[0].imshow(roi_mask_arr[z], cmap="Reds", alpha=0.25)
-        axes[0].set_title("Masked crop + ROI")
-        axes[0].axis("off")
-
-        cmap_by_feature = {
-            "entropy": "inferno",
-            "homogeneity": "viridis",
-            "density": "magma",
-            "log": "cividis",
-            "gradient": "plasma",
-            "localcontrast": "turbo",
-        }
-        title_by_feature = {
-            "entropy": "Entropy heatmap (norm)",
-            "homogeneity": "Homogeneity heatmap (norm)",
-            "density": "Density heatmap (norm)",
-            "log": "LoG abs-max heatmap (norm)",
-            "gradient": "Gradient magnitude heatmap (norm)",
-            "localcontrast": "Local contrast heatmap (norm)",
-        }
-        for idx, feature_name in enumerate(selected_features, start=1):
-            axes[idx].imshow(img_arr[z], cmap="gray")
-            axes[idx].imshow(
-                norm_maps[feature_name][z],
-                cmap=cmap_by_feature[feature_name],
-                alpha=0.55,
-            )
-            if feature_name == "homogeneity" and homogeneity_feature is not None:
-                title = f"{homogeneity_feature} heatmap (norm)"
-            else:
-                title = title_by_feature[feature_name]
-            axes[idx].set_title(title)
-            axes[idx].axis("off")
-
-        # Hide any unused axes in the grid.
-        for ax in axes[n_panels:]:
-            ax.axis("off")
-
-        plt.tight_layout()
-        plt.show()
 
 
 if __name__ == "__main__":

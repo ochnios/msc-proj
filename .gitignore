@@ -1,5 +1,16 @@
-.venv*
+# Project
 data
 outputs
 bundles
 work
+
+# Python
+.venv*
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# IDE
+.idea/
+.vscode/
+.cursor/
