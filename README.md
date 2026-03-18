@@ -106,7 +106,7 @@ python total_seg.py \
 
 ### 2. Segmentation enhancement maps – `seg_enhance.py`
 
-**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI with an optional physical margin around the ROI. The script uses **PyRadiomics** voxel-based features plus an intensity “density” map and outputs both raw and normalized feature maps as NIfTI volumes.
+**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI with an optional physical margin around the ROI. The script uses **PyRadiomics** voxel-based features plus an intensity "density" map and outputs raw feature maps by default (with optional normalized maps).
 
 **Key defaults:**
 
@@ -114,7 +114,7 @@ python total_seg.py \
 * Default output root: `outputs`
 * Default margin: `5.0` mm
 * Default crop padding: `3` voxels around the dilated ROI
-* Normalization percentiles inside the ROI: `0.5`–`99.5`
+* Normalization percentiles inside the ROI (used when `--norm` is enabled): `0.5`–`99.5`
 * Default feature set:
   * `sumentropy`
   * `density` (original intensity)
@@ -167,13 +167,17 @@ python total_seg.py \
   * PyRadiomics voxel kernel radius.
   * **Default**: `2`.
 
+* **`--norm`** (optional flag):
+  * Also save normalized feature maps (`*_norm01.nii.gz`) and compute normalization stats.
+  * If not provided, only raw feature maps are saved.
+
 **Outputs:**
 
 For each selected feature and label set, the script saves:
 
 * **Feature maps**:
   * `<case_id>[-margin-Xmm]_<labels>_<feature>_raw.nii.gz` – raw feature values, masked to the analysis region.
-  * `<case_id>[-margin-Xmm]_<labels>_<feature>_norm01.nii.gz` – values normalized to \[0, 1] based on percentiles inside the ROI.
+  * `<case_id>[-margin-Xmm]_<labels>_<feature>_norm01.nii.gz` – values normalized to \[0, 1] based on percentiles inside the ROI (**saved only with `--norm`**).
 
 * **Masks**:
   * `<case_id>[-margin-Xmm]_<labels>_roi_mask.nii.gz` – mask of the original ROI.
@@ -183,12 +187,21 @@ All paths are written into the chosen `--output-dir`.
 
 **Example usages:**
 
-Compute all default features for adrenal labels `[8, 9]` with 5 mm margin:
+Compute all default features for adrenal labels `[8, 9]` with 5 mm margin (raw maps only):
 
 ```bash
 python seg_enhance.py \
   --image outputs/AC4244c66/AC4244c66.nii.gz \
   --segmentation outputs/AC4244c66/AC4244c66.nii.gz
+```
+
+Compute the same set but also save normalized (`norm01`) maps:
+
+```bash
+python seg_enhance.py \
+  --image outputs/AC4244c66/AC4244c66.nii.gz \
+  --segmentation outputs/AC4244c66/AC4244c66.nii.gz \
+  --norm
 ```
 
 Restrict to `density` and `sumentropy` only, with a 3 mm margin and custom output directory:
