@@ -261,19 +261,20 @@ def save_feature_outputs(
     labels_token: str,
     feature_name: str,
     raw_arr: np.ndarray,
-    norm_arr: Optional[np.ndarray],
+    norm_arr: np.ndarray,
     analysis_mask_arr: np.ndarray,
     reference_image: sitk.Image,
+    save_raw: bool,
 ) -> list[Path]:
-    """Save raw map and optionally normalized map; return output paths."""
-    raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
-    raw_masked = keep_values_inside_mask(raw_arr, analysis_mask_arr)
-    sitk.WriteImage(np_to_sitk_with_ref(raw_masked, reference_image), str(raw_path))
-    saved_paths = [raw_path]
-    if norm_arr is not None:
-        norm_path = output_dir / f"{base}_{labels_token}_{feature_name}_norm01.nii.gz"
-        sitk.WriteImage(np_to_sitk_with_ref(norm_arr, reference_image), str(norm_path))
-        saved_paths.append(norm_path)
+    """Save normalized map and optionally raw map; return output paths."""
+    norm_path = output_dir / f"{base}_{labels_token}_{feature_name}_norm01.nii.gz"
+    sitk.WriteImage(np_to_sitk_with_ref(norm_arr, reference_image), str(norm_path))
+    saved_paths = [norm_path]
+    if save_raw:
+        raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
+        raw_masked = keep_values_inside_mask(raw_arr, analysis_mask_arr)
+        sitk.WriteImage(np_to_sitk_with_ref(raw_masked, reference_image), str(raw_path))
+        saved_paths.append(raw_path)
     return saved_paths
 
 
@@ -357,9 +358,9 @@ def process_features_and_save(
     output_dir: Path,
     base: str,
     labels_token: str,
-    save_norm: bool,
+    save_raw: bool,
 ) -> list[Path]:
-    """Compute selected features, optionally normalize, and save outputs."""
+    """Compute selected features, save normalized maps, and optionally raw maps."""
     saved_paths: list[Path] = []
     for feature_name in selected_features:
         if feature_name == "intensity":
@@ -373,16 +374,13 @@ def process_features_and_save(
                 settings=radiomics_settings,
             )
 
-        norm_arr: Optional[np.ndarray] = None
-        norm_stats: Optional[dict] = None
-        if save_norm:
-            norm_arr, norm_stats = normalize_inside_mask(
-                map_arr,
-                roi_mask_arr,
-                output_mask=analysis_mask_arr,
-                p_low=NORM_P_LOW,
-                p_high=NORM_P_HIGH,
-            )
+        norm_arr, norm_stats = normalize_inside_mask(
+            map_arr,
+            roi_mask_arr,
+            output_mask=analysis_mask_arr,
+            p_low=NORM_P_LOW,
+            p_high=NORM_P_HIGH,
+        )
         feature_saved_paths = save_feature_outputs(
             output_dir=output_dir,
             base=base,
@@ -392,6 +390,7 @@ def process_features_and_save(
             norm_arr=norm_arr,
             analysis_mask_arr=analysis_mask_arr,
             reference_image=img_sitk,
+            save_raw=save_raw,
         )
         saved_paths.extend(feature_saved_paths)
 
@@ -403,11 +402,10 @@ def process_features_and_save(
                 "->",
                 float(map_arr[roi_mask_arr].max()),
             )
-        if save_norm and norm_stats is not None:
-            if feature_name == "intensity":
-                print("intensity normalization stats:", norm_stats)
-            else:
-                print(f"{feature_name} normalization stats:", norm_stats)
+        if feature_name == "intensity":
+            print("intensity normalization stats:", norm_stats)
+        else:
+            print(f"{feature_name} normalization stats:", norm_stats)
     return saved_paths
 
 
@@ -487,9 +485,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="PyRadiomics voxel kernel radius.",
     )
     parser.add_argument(
-        "--norm",
+        "--raw",
         action="store_true",
-        help="Also save normalized (0-1) maps. By default only raw maps are saved.",
+        help="Also save raw feature maps. By default only normalized (0-1) maps are saved.",
     )
     return parser
 
@@ -522,7 +520,7 @@ def main() -> None:
     print("Margin:", args.margin_mm, "mm")
     print("Selected features:", selected_features)
     print("Radiomics settings:", radiomics_settings)
-    print("Save normalized maps:", bool(args.norm))
+    print("Save raw maps:", bool(args.raw))
     validate_input_paths(image_path, seg_path)
     img_sitk_full, img_arr_full, seg_arr_full = load_full_volumes(image_path, seg_path)
     img_sitk, img_arr, roi_mask_arr, analysis_mask_arr, mask_sitk = build_cropped_analysis_inputs(
@@ -551,7 +549,7 @@ def main() -> None:
         output_dir=output_dir,
         base=base,
         labels_token=labels_token,
-        save_norm=bool(args.norm),
+        save_raw=bool(args.raw),
     )
     saved_paths.extend(
         save_mask_outputs(
