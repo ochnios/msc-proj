@@ -17,8 +17,8 @@ CROP_PAD_VOXELS = 3
 NORM_P_LOW = 0.5
 NORM_P_HIGH = 99.5
 FEATURE_NAMES = (
+    "intensity",
     "sumentropy",
-    "density",
     "rootmeansquared",
     "gldm_glnu",
     "glrlm_glnu",
@@ -362,9 +362,9 @@ def process_features_and_save(
     """Compute selected features, optionally normalize, and save outputs."""
     saved_paths: list[Path] = []
     for feature_name in selected_features:
-        if feature_name == "density":
+        if feature_name == "intensity":
             map_arr = img_arr.astype(np.float32)
-            map_key = "original_density"
+            map_key = "original_intensity"
         else:
             map_arr, map_key = compute_radiomics_map(
                 feature_id=feature_name,
@@ -395,7 +395,7 @@ def process_features_and_save(
         )
         saved_paths.extend(feature_saved_paths)
 
-        if feature_name != "density":
+        if feature_name != "intensity":
             print(f"{feature_name} map key:", map_key)
             print(
                 f"{feature_name} range in ROI:",
@@ -404,8 +404,8 @@ def process_features_and_save(
                 float(map_arr[roi_mask_arr].max()),
             )
         if save_norm and norm_stats is not None:
-            if feature_name == "density":
-                print("Density normalization stats:", norm_stats)
+            if feature_name == "intensity":
+                print("intensity normalization stats:", norm_stats)
             else:
                 print(f"{feature_name} normalization stats:", norm_stats)
     return saved_paths
@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=list(FEATURE_NAMES),
         help=(
-            "Feature maps to extract: sumentropy, density, rootmeansquared, "
+            "Feature maps to extract: sumentropy, intensity, rootmeansquared, "
             "gldm_glnu, glrlm_glnu."
         ),
     )

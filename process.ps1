@@ -1,4 +1,4 @@
-$caseId = "AC4244c66"
+$caseId = "AC42436d5"
 
 # Python 3.12 for segmentation
 & .venv312/Scripts/Activate.ps1
@@ -21,7 +21,7 @@ python seg_enhance.py `
     --output-dir ".\outputs\$caseId" `
     --labels 8 9 `
     --margin-mm 0 `
-    --features density sumentropy rootmeansquared gldm_glnu glrlm_glnu `
+    --features intensity sumentropy rootmeansquared gldm_glnu glrlm_glnu `
     --bin-width 25 `
     --kernel-radius 2
 
@@ -32,7 +32,7 @@ python seg_enhance.py `
     --output-dir ".\outputs\$caseId" `
     --labels 8 9 `
     --margin-mm 5 `
-    --features density sumentropy rootmeansquared gldm_glnu `
+    --features intensity sumentropy rootmeansquared gldm_glnu `
     --bin-width 25 `
     --kernel-radius 2
 

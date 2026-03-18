@@ -106,7 +106,7 @@ python total_seg.py \
 
 ### 2. Segmentation enhancement maps – `seg_enhance.py`
 
-**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI with an optional physical margin around the ROI. The script uses **PyRadiomics** voxel-based features plus an intensity "density" map and outputs raw feature maps by default (with optional normalized maps).
+**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI with an optional physical margin around the ROI. The script uses **PyRadiomics** voxel-based features plus an intensity map and outputs raw feature maps by default (with optional normalized maps).
 
 **Key defaults:**
 
@@ -116,8 +116,8 @@ python total_seg.py \
 * Default crop padding: `3` voxels around the dilated ROI
 * Normalization percentiles inside the ROI (used when `--norm` is enabled): `0.5`–`99.5`
 * Default feature set:
+  * `intensity`
   * `sumentropy`
-  * `density` (original intensity)
   * `rootmeansquared`
   * `gldm_glnu`
   * `glrlm_glnu`
@@ -152,8 +152,8 @@ python total_seg.py \
 
 * **`--features NAME [NAME ...]`** (optional):
   * List of feature maps to compute. Allowed values (case-insensitive):
+    * `intensity`
     * `sumentropy`
-    * `density`
     * `rootmeansquared`
     * `gldm_glnu`
     * `glrlm_glnu`
@@ -204,13 +204,13 @@ python seg_enhance.py \
   --norm
 ```
 
-Restrict to `density` and `sumentropy` only, with a 3 mm margin and custom output directory:
+Restrict to `intensity` and `sumentropy` only, with a 3 mm margin and custom output directory:
 
 ```bash
 python seg_enhance.py \
   --image outputs/AC4244c66/AC4244c66.nii.gz \
   --segmentation outputs/AC4244c66/AC4244c66.nii.gz \
-  --features density sumentropy \
+  --features intensity sumentropy \
   --margin-mm 3.0 \
   --output-dir outputs/AC4244c66_enhanced
 ```
