@@ -53,6 +53,8 @@ DEFAULT_RADIOMICS_SETTINGS = {
     "maskedKernel": True,
     "label": 1,
     "force2D": False,
+#    "resampledPixelSpacing": [0.5, 0.5, 0.5],
+#    "interpolator": sitk.sitkBSpline,
 }
 
 
@@ -195,6 +197,39 @@ def crop_numpy(
     return arr[slices].copy()
 
 
+def align_voxel_map_to_reference_grid(
+    voxel_img: sitk.Image,
+    reference: sitk.Image,
+) -> sitk.Image:
+    """Align a trimmed voxel map onto the reference grid without interpolation."""
+    if voxel_img.GetSize() == reference.GetSize():
+        return voxel_img
+
+    dest_index_xyz = reference.TransformPhysicalPointToIndex(voxel_img.GetOrigin())
+    src_size_xyz = voxel_img.GetSize()
+    ref_size_xyz = reference.GetSize()
+    if any(
+        dest_index_xyz[i] < 0 or dest_index_xyz[i] + src_size_xyz[i] > ref_size_xyz[i]
+        for i in range(3)
+    ):
+        raise RuntimeError(
+            "Trimmed voxel map cannot be pasted back to reference grid. "
+            f"voxel_size={src_size_xyz}, reference_size={ref_size_xyz}, "
+            f"destination_index={dest_index_xyz}"
+        )
+
+    aligned = sitk.Image(ref_size_xyz, voxel_img.GetPixelID())
+    aligned.CopyInformation(reference)
+    aligned = sitk.Paste(
+        destinationImage=aligned,
+        sourceImage=voxel_img,
+        sourceSize=src_size_xyz,
+        sourceIndex=[0, 0, 0],
+        destinationIndex=list(dest_index_xyz),
+    )
+    return aligned
+
+
 # ---------------------------------------------------------------------------
 # Feature computation
 # ---------------------------------------------------------------------------
@@ -220,12 +255,11 @@ def run_voxel_feature(
 
     key = next(iter(image_results.keys()))
     voxel_img = image_results[key]
-    # Pyradiomics voxel maps may be trimmed by the kernel radius;
-    # resample back onto the input grid so downstream sizes always match.
+    # Pyradiomics voxel maps may be trimmed by the kernel radius.
+    # Paste onto the reference grid to recover full size without interpolation.
     if voxel_img.GetSize() != image.GetSize():
-        voxel_img = sitk.Resample(
-            voxel_img, image, sitk.Transform(), sitk.sitkNearestNeighbor, 0.0,
-        )
+        print(f"Aligning trimmed map from {voxel_img.GetSize()} to {image.GetSize()}")
+        voxel_img = align_voxel_map_to_reference_grid(voxel_img, image)
     return key, voxel_img
 
 
