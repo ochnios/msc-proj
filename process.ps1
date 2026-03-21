@@ -1,4 +1,4 @@
-$caseId = "AC42436d5"
+$caseId = "AC4244c66"
 
 # Python 3.12 for segmentation
 & .venv312/Scripts/Activate.ps1
@@ -32,7 +32,7 @@ python seg_enhance.py `
     --output-dir ".\outputs\$caseId\margin" `
     --labels 8 9 `
     --margin-mm 5 `
-    --features intensity sumentropy rootmeansquared gldm_glnu `
+    --features intensity sumentropy rootmeansquared gldm_glnu glrlm_glnu `
     --bin-width 25 `
-    --kernel-radius 2
-
+    --kernel-radius 2 `
+    --voxel-batch 10000

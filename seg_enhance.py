@@ -50,6 +50,7 @@ RADIOMICS_FEATURE_SPECS = {
 DEFAULT_RADIOMICS_SETTINGS = {
     "binWidth": 25,
     "kernelRadius": 2,
+    "voxelBatch": -1,
     "maskedKernel": True,
     "label": 1,
     "force2D": False,
@@ -519,6 +520,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="PyRadiomics voxel kernel radius.",
     )
     parser.add_argument(
+        "--voxel-batch",
+        type=int,
+        default=int(DEFAULT_RADIOMICS_SETTINGS["voxelBatch"]),
+        help=(
+            "PyRadiomics voxel batch size for voxelBased features. "
+            "Smaller values reduce RAM usage but may run slower. "
+            "Use -1 to disable batching."
+        ),
+    )
+    parser.add_argument(
         "--raw",
         action="store_true",
         help="Also save raw feature maps. By default only normalized (0-1) maps are saved.",
@@ -534,12 +545,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     """Run the CLI pipeline for ROI-based segmentation enhancement maps."""
     args = build_parser().parse_args()
+    if args.voxel_batch == 0 or args.voxel_batch < -1:
+        raise ValueError("--voxel-batch must be -1 or a positive integer")
     labels = list(args.labels)
     selected_features = resolve_features(list(args.features))
     labels_token = "-".join(str(x) for x in labels)
     radiomics_settings = dict(DEFAULT_RADIOMICS_SETTINGS)
     radiomics_settings["binWidth"] = float(args.bin_width)
     radiomics_settings["kernelRadius"] = int(args.kernel_radius)
+    radiomics_settings["voxelBatch"] = int(args.voxel_batch)
 
     image_path: Path = args.image
     seg_path: Path = args.segmentation

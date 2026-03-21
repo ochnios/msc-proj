@@ -124,6 +124,7 @@ python total_seg.py \
 * Default PyRadiomics settings:
   * `binWidth = 25`
   * `kernelRadius = 2`
+  * `voxelBatch = -1` (process all voxels at once)
   * `maskedKernel = True`
   * `label = 1`
   * `force2D = False`
@@ -166,6 +167,11 @@ python total_seg.py \
 * **`--kernel-radius INT`** (optional):
   * PyRadiomics voxel kernel radius.
   * **Default**: `2`.
+
+* **`--voxel-batch INT`** (optional):
+  * PyRadiomics voxel batch size for voxel-based feature extraction.
+  * **Default**: `-1` (disable batching, process all voxels in one pass).
+  * Use smaller positive values to reduce peak RAM usage (especially for heavier maps such as `glrlm_glnu`), at the cost of longer runtime.
 
 * **`--raw`** (optional flag):
   * Also save raw feature maps (`*_raw.nii.gz`) in addition to normalized maps.
@@ -223,5 +229,6 @@ python seg_enhance.py \
   --segmentation outputs/AC4244c66/AC4244c66.nii.gz \
   --labels 20 21 \
   --bin-width 10 \
-  --kernel-radius 3
+  --kernel-radius 3 \
+  --voxel-batch 4000
 ```
