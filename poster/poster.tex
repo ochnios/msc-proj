@@ -11,7 +11,7 @@
 
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\usepackage[size=custom,width=120,height=72,scale=1.0]{beamerposter}
+\usepackage[size=custom,width=59.4,height=84.1,scale=1.0]{beamerposter}
 \usetheme{gemini}
 \usecolortheme{cam}
 \usepackage{graphicx}
@@ -33,26 +33,29 @@
 \setlength{\sepwidth}{0.025\paperwidth}
 \setlength{\colwidth}{0.3\paperwidth}
 
+\newlength{\twocolwidth}
+\setlength{\twocolwidth}{\colwidth}
+\addtolength{\twocolwidth}{\sepwidth}
+\addtolength{\twocolwidth}{\colwidth}
+
 \newcommand{\separatorcolumn}{\begin{column}{\sepwidth}\end{column}}
 
 % ====================
 % Title
 % ====================
 
-\title{Some fancy title: followed by some more text}
+\title{\huge Enhancing Visual Analysis of Adrenal Anomalies\\in CT Images Using Radiomic Feature Maps}
 
-\author{Alyssa P. Hacker \inst{1} \and Ben Bitdiddle \inst{2} \and Lem E. Tweakit \inst{2}}
+\author{Szymon Ochnio}
 
-\institute[shortinst]{\inst{1} Some Institute \samelineand \inst{2} Another Institute}
+\institute[shortinst]{Faculty of Electrical Engineering, Warsaw University of Technology}
 
 % ====================
 % Footer (optional)
 % ====================
 
 \footercontent{
-  \href{https://www.example.com}{https://www.example.com} \hfill
-  ABC Conference 2025, New York --- XYZ-1234 \hfill
-  \href{mailto:alyssa.p.hacker@example.com}{alyssa.p.hacker@example.com}}
+\href{https://sitee.pw.edu.pl/}{sitee.pw.edu.pl}}
 % (can be left out to remove footer)
 
 % ====================
@@ -60,8 +63,8 @@
 % ====================
 
 % use this to include logos on the left and/or right side of the header:
-% \logoright{\includegraphics[height=7cm]{logo1.pdf}}
-% \logoleft{\includegraphics[height=7cm]{logo2.pdf}}
+\logoright{\includegraphics[height=6cm]{logos/logo_ee_big.png}}
+\logoleft{\includegraphics[height=6cm]{logos/wut_logo.png}}
 
 % ====================
 % Body
@@ -69,270 +72,136 @@
 
 \begin{document}
 
-% Refer to https://github.com/k4rtik/uchicago-poster
-% logo: https://www.cam.ac.uk/brand-resources/about-the-logo/logo-downloads
-\addtobeamertemplate{headline}{}
-{
-    \begin{tikzpicture}[remember picture,overlay]
-      \node [anchor=north west, inner sep=3cm] at ([xshift=0.0cm,yshift=1.0cm]current page.north west)
-      {\includegraphics[height=4.5cm]{logos/cambridge-reversed-color-logo.eps}}; 
-    \end{tikzpicture}
-}
-
 \begin{frame}[t]
+
+% ==========================================
+% OUTER LAYOUT: Left Mega-Column & Right Column
+% ==========================================
 \begin{columns}[t]
 \separatorcolumn
 
+% --------------------------------------------------------
+% LEFT MEGA-COLUMN (Spans Cols 1 & 2)
+% --------------------------------------------------------
+\begin{column}{\twocolwidth}
+
+    % Nested Columns for the top text blocks
+    \begin{columns}[t]
+        
+        % --- Nested Column 1 ---
+        \begin{column}{\colwidth}
+          \begin{block}{Introduction}
+            The widespread use of abdominal Computed Tomography (CT) imaging has led to a significant increase in the detection of asymptomatic adrenal masses (incidentalomas). 
+            
+            Detecting and characterizing small, subtle changes within the adrenal glands is a recognized challenge. Standard radiological assessment relies mostly on morphological evaluation and mean attenuation values expressed in Hounsfield Units (HU). 
+            
+            However, \textbf{human visual perception is limited} in its ability to recognize complex, textural patterns and subtle spatial heterogeneity within the tissue. Maximizing the information extracted from standard, non-invasive CT scans is highly desirable.
+          \end{block}
+        
+          \begin{block}{Literature Context}
+            Current research utilizes radiomics almost exclusively to extract quantitative features from the entire segmented adrenal gland volume to train \textbf{"black-box" machine learning classifiers}. 
+            
+            There is a notable gap concerning the \textit{visual representation} of these features. To address this, we present a proof-of-concept pipeline utilizing voxel-wise feature mapping to enhance the visual exploration of adrenal tissue homogeneity.
+            
+            \begin{itemize}
+              \item \textbf{Voxel-wise calculation:} Parameters are computed locally rather than aggregated.
+              \item \textbf{Visual overlay:} Maps are imported into 3D Slicer to amplify structural boundaries.
+            \end{itemize}
+          \end{block}
+        \end{column}
+        
+        \separatorcolumn
+        
+        % --- Nested Column 2 ---
+        \begin{column}{\colwidth}
+          \begin{block}{Materials and Methods}
+            \heading{Dataset}
+            To evaluate the proposed pipeline under realistic conditions, we utilized the \textbf{Merlin dataset} from Stanford University. It pairs heterogeneous Real World Data (RWD) CT scans with detailed radiology reports.
+            
+            \heading{Automated Adrenal Segmentation}
+            To isolate the adrenal glands, automated segmentation was performed using \textbf{TotalSegmentator}, an out-of-the-box tool based on the nnU-Net framework. Extraction was explicitly restricted to the left and right adrenal glands to optimize computational efficiency.
+            
+            \heading{Feature Map Generation}
+            Voxel-wise radiomic feature maps were generated using the \textbf{PyRadiomics} library on original CT images without prior resampling.
+        
+            \begin{itemize}
+                \item \textbf{Discretization:} Fixed bin width of 25 HU.
+                \item \textbf{Sliding Window:} Kernel radius of 2 ($5 \times 5 \times 5$ voxels).
+                \item \textbf{Normalization:} Voxel values within the mask were clipped (0.5th to 99.5th percentiles) and linearly scaled to a $[0, 1]$ range.
+            \end{itemize}
+            
+            Because automated segmentation models often crop margins, restricting calculations strictly to the initial mask can hide boundary anomalies. The pipeline outputs two versions: one using the strict mask, and another \textbf{dilated by an approximate 5 mm margin}.
+          \end{block}
+        \end{column}
+        
+    \end{columns}
+
+    \vspace{2em} % Adds some breathing room before the image
+
+    % 2-Column Wide Image Block (Still inside the Left Mega-Column)
+    \begin{block}{Processing Pipeline Overview}
+      \begin{figure}
+        \centering
+        \includegraphics[width=0.95\textwidth]{img/pipeline.compressed.pdf}
+        \caption{Overview of the proposed processing pipeline: segmentation, morphological dilation, voxel-wise extraction, and 3D visualization.}
+      \end{figure}
+    \end{block}
+
+\end{column}
+
+\separatorcolumn
+
+% --------------------------------------------------------
+% RIGHT COLUMN (Continuous Col 3)
+% --------------------------------------------------------
 \begin{column}{\colwidth}
 
-  \begin{block}{A block title}
+  \begin{block}{Results and Discussion}
+    \heading{Visual Enhancement of Anomalies}
+    Out of the four radiomic features tested, the \textbf{First Order Root Mean Squared (RMS)} map consistently provided the highest visual contrast for textural deviations.
 
-    Some block contents, followed by a diagram, followed by a dummy paragraph.
+    Below is a clinical case (42-year-old male) with a \textbf{1.2 cm intermediate attenuation nodule} in the left adrenal gland. Distinguishing subtle differences on the baseline HU map requires effort. The RMS map amplifies local heterogeneity, drawing immediate visual attention.
 
+    \vspace{1em}
+    \begin{columns}
+        \begin{column}{0.48\textwidth}
+            \begin{figure}
+                \includegraphics[width=\textwidth]{img/masked-baseline.pdf}
+                \caption{Masked HU values.}
+            \end{figure}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{figure}
+                \includegraphics[width=\textwidth]{img/map-rms.pdf}
+                \caption{RMS feature map.}
+            \end{figure}
+        \end{column}
+    \end{columns}
+    \vspace{1em}
+    
     \begin{figure}
       \centering
-      \begin{tikzpicture}[scale=6]
-        \draw[step=0.25cm,color=gray] (-1,-1) grid (1,1);
-        \draw (1,0) -- (0.2,0.2) -- (0,1) -- (-0.2,0.2) -- (-1,0)
-          -- (-0.2,-0.2) -- (0,-1) -- (0.2,-0.2) -- cycle;
-      \end{tikzpicture}
-      \caption{A figure caption.}
+      \includegraphics[width=0.8\linewidth]{img/map-rms-3d.pdf}
+      \caption{3D volumetric rendering of the RMS feature map.}
     \end{figure}
-
-    Lorem ipsum dolor sit amet, consectetur adipiscing elit. Morbi ultricies
-    eget libero ac ullamcorper. Integer et euismod ante. Aenean vestibulum
-    lobortis augue, ut lobortis turpis rhoncus sed. Proin feugiat nibh a
-    lacinia dignissim. Proin scelerisque, risus eget tempor fermentum, ex
-    turpis condimentum urna, quis malesuada sapien arcu eu purus.
-
+    
+    \heading{Impact of Segmentation Margins}
+    TotalSegmentator frequently defined overly conservative boundaries. Dilating the mask by a \textbf{5 mm margin} prior to radiomic extraction effectively mitigated this issue, allowing the sliding window algorithm to capture the transitional texture at the organ's edge.
   \end{block}
 
-  \begin{block}{A block containing a list}
-
-    Nam vulputate nunc felis, non condimentum lacus porta ultrices. Nullam sed
-    sagittis metus. Etiam consectetur gravida urna quis suscipit.
-
+  \begin{alertblock}{Conclusion and Future Work}
     \begin{itemize}
-      \item \textbf{Mauris tempor} risus nulla, sed ornare
-      \item \textbf{Libero tincidunt} a duis congue vitae
-      \item \textbf{Dui ac pretium} morbi justo neque, ullamcorper
+        \item \textbf{Visual Contrast:} Specific radiomic parameters, particularly the RMS feature, substantially enhance the visual contrast of small adrenal anomalies compared to standard CT imaging.
+        \item \textbf{Practical Adjustments:} Introducing a 5 mm morphological dilation overcomes the boundary cropping limitations of automated segmentation models.
+        \item \textbf{Future Directions:} While promising as an exploratory visual aid, future studies must include quantitative reader studies with expert radiologists and evaluate perceptually optimized colormaps.
     \end{itemize}
-
-    Eget augue porta, bibendum venenatis tortor.
-
-  \end{block}
-
-  \begin{alertblock}{A highlighted block}
-
-    This block catches your eye, so \textbf{important stuff} should probably go
-    here.
-
-    Curabitur eu libero vehicula, cursus est fringilla, luctus est. Morbi
-    consectetur mauris quam, at finibus elit auctor ac. Aliquam erat volutpat.
-    Aenean at nisl ut ex ullamcorper eleifend et eu augue. Aenean quis velit
-    tristique odio convallis ultrices a ac odio.
-
-    \begin{itemize}
-      \item \textbf{Fusce dapibus tellus} vel tellus semper finibus. In
-        consequat, nibh sed mattis luctus, augue diam fermentum lectus.
-      \item \textbf{In euismod erat metus} non ex. Vestibulum luctus augue in
-        mi condimentum, at sollicitudin lorem viverra.
-      \item \textbf{Suspendisse vulputate} mauris vel placerat consectetur.
-        Mauris semper, purus ac hendrerit molestie, elit mi dignissim odio, in
-        suscipit felis sapien vel ex.
-    \end{itemize}
-
-    Aenean tincidunt risus eros, at gravida lorem sagittis vel. Vestibulum ante
-    ipsum primis in faucibus orci luctus et ultrices posuere cubilia Curae.
-
   \end{alertblock}
 
 \end{column}
 
 \separatorcolumn
-
-\begin{column}{\colwidth}
-
-  \begin{block}{A block containing an enumerated list}
-
-    Vivamus congue volutpat elit non semper. Praesent molestie nec erat ac
-    interdum. In quis suscipit erat. \textbf{Phasellus mauris felis, molestie
-    ac pharetra quis}, tempus nec ante. Donec finibus ante vel purus mollis
-    fermentum. Sed felis mi, pharetra eget nibh a, feugiat eleifend dolor. Nam
-    mollis condimentum purus quis sodales. Nullam eu felis eu nulla eleifend
-    bibendum nec eu lorem. Vivamus felis velit, volutpat ut facilisis ac,
-    commodo in metus.
-
-    \begin{enumerate}
-      \item \textbf{Morbi mauris purus}, egestas at vehicula et, convallis
-        accumsan orci. Orci varius natoque penatibus et magnis dis parturient
-        montes, nascetur ridiculus mus.
-      \item \textbf{Cras vehicula blandit urna ut maximus}. Aliquam blandit nec
-        massa ac sollicitudin. Curabitur cursus, metus nec imperdiet bibendum,
-        velit lectus faucibus dolor, quis gravida metus mauris gravida turpis.
-      \item \textbf{Vestibulum et massa diam}. Phasellus fermentum augue non
-        nulla accumsan, non rhoncus lectus condimentum.
-    \end{enumerate}
-
-  \end{block}
-
-  \begin{block}{Fusce aliquam magna velit}
-
-    Et rutrum ex euismod vel. Pellentesque ultricies, velit in fermentum
-    vestibulum, lectus nisi pretium nibh, sit amet aliquam lectus augue vel
-    velit. Suspendisse rhoncus massa porttitor augue feugiat molestie. Sed
-    molestie ut orci nec malesuada. Sed ultricies feugiat est fringilla
-    posuere.
-
-\vspace{1em}
-
-\begin{columns}
-\begin{column}{0.4\textwidth}
-\begin{center}
-      \begin{figure}
-      \begin{tikzpicture}
-        \begin{axis}[
-            scale only axis,
-            no markers,
-            domain=0:2*pi,
-            samples=100,
-            axis lines=center,
-            axis line style={-},
-            ticks=none]
-          \addplot[red] {sin(deg(x))};
-          \addplot[blue] {cos(deg(x))};
-        \end{axis}
-      \end{tikzpicture}
-      \caption{Another figure caption.}
-    \end{figure}
-   \end{center}
-\end{column}
-\begin{column}{0.6\textwidth}  %%<--- here
-\justify
-Lorem ipsum dolor sit amet, consectetur adipiscing elit. Aliquam vel dapibus erat. Morbi quis leo congue, lobortis augue bibendum, malesuada neque. Duis ullamcorper quis orci sed consequat. Nam pellentesque ullamcorper tempor. Duis eget nulla blandit, vulputate orci vitae, ullamcorper ligula. Mauris a urna ac massa dignissim scelerisque sed et augue. Donec eget urna vitae neque elementum pellentesque et eget enim. Praesent a fermentum nibh. Nullam eu nibh neque. 
-\end{column}
 \end{columns}
 
-
-  \end{block}
-
-  \begin{block}{Nam cursus consequat egestas}
-
-    Nulla eget sem quam. Ut aliquam volutpat nisi vestibulum convallis. Nunc a
-    lectus et eros facilisis hendrerit eu non urna. Interdum et malesuada fames
-    ac ante \textit{ipsum primis} in faucibus. Etiam sit amet velit eget sem
-    euismod tristique. Praesent enim erat, porta vel mattis sed, pharetra sed
-    ipsum. Morbi commodo condimentum massa, \textit{tempus venenatis} massa
-    hendrerit quis. Maecenas sed porta est. Praesent mollis interdum lectus,
-    sit amet sollicitudin risus tincidunt non.
-
-    Etiam sit amet tempus lorem, aliquet condimentum velit. Donec et nibh
-    consequat, sagittis ex eget, dictum orci. Etiam quis semper ante. Ut eu
-    mauris purus. Proin nec consectetur ligula. Mauris pretium molestie
-    ullamcorper. Integer nisi neque, aliquet et odio non, sagittis porta justo.
-
-    \begin{itemize}
-      \item \textbf{Sed consequat} id ante vel efficitur. Praesent congue massa
-        sed est scelerisque, elementum mollis augue iaculis.
-        \begin{itemize}
-          \item In sed est finibus, vulputate
-            nunc gravida, pulvinar lorem. In maximus nunc dolor, sed auctor eros
-            porttitor quis.
-          \item Fusce ornare dignissim nisi. Nam sit amet risus vel lacus
-            tempor tincidunt eu a arcu.
-          \item Donec rhoncus vestibulum erat, quis aliquam leo
-            gravida egestas.
-        \end{itemize}
-      \item \textbf{Sed luctus, elit sit amet} dictum maximus, diam dolor
-        faucibus purus, sed lobortis justo erat id turpis.
-      \item \textbf{Pellentesque facilisis dolor in leo} bibendum congue.
-        Maecenas congue finibus justo, vitae eleifend urna facilisis at.
-    \end{itemize}
-
-  \end{block}
-
-\end{column}
-
-\separatorcolumn
-
-\begin{column}{\colwidth}
-
-  \begin{exampleblock}{A highlighted block containing some math}
-
-    A different kind of highlighted block.
-
-    $$
-    \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
-    $$
-
-    Interdum et malesuada fames $\{1, 4, 9, \ldots\}$ ac ante ipsum primis in
-    faucibus. Cras eleifend dolor eu nulla suscipit suscipit. Sed lobortis non
-    felis id vulputate.
-
-    \heading{A heading inside a block}
-
-    Praesent consectetur mi $x^2 + y^2$ metus, nec vestibulum justo viverra
-    nec. Proin eget nulla pretium, egestas magna aliquam, mollis neque. Vivamus
-    dictum $\mathbf{u}^\intercal\mathbf{v}$ sagittis odio, vel porta erat
-    congue sed. Maecenas ut dolor quis arcu auctor porttitor.
-
-    \heading{Another heading inside a block}
-
-    Sed augue erat, scelerisque a purus ultricies, placerat porttitor neque.
-    Donec $P(y \mid x)$ fermentum consectetur $\nabla_x P(y \mid x)$ sapien
-    sagittis egestas. Duis eget leo euismod nunc viverra imperdiet nec id
-    justo.
-
-  \end{exampleblock}
-
-  \begin{block}{Nullam vel erat at velit convallis laoreet}
-
-    Class aptent taciti sociosqu ad litora torquent per conubia nostra, per
-    inceptos himenaeos. Phasellus libero enim, gravida sed erat sit amet,
-    scelerisque congue diam. Fusce dapibus dui ut augue pulvinar iaculis.
-
-    \begin{table}
-      \centering
-      \begin{tabular}{l r r c}
-        \toprule
-        \textbf{First column} & \textbf{Second column} & \textbf{Third column} & \textbf{Fourth} \\
-        \midrule
-        Foo & 13.37 & 384,394 & $\alpha$ \\
-        Bar & 2.17 & 1,392 & $\beta$ \\
-        Baz & 3.14 & 83,742 & $\delta$ \\
-        Qux & 7.59 & 974 & $\gamma$ \\
-        \bottomrule
-      \end{tabular}
-      \caption{A table caption.}
-    \end{table}
-
-    Donec quis posuere ligula. Nunc feugiat elit a mi malesuada consequat. Sed
-    imperdiet augue ac nibh aliquet tristique. Aenean eu tortor vulputate,
-    eleifend lorem in, dictum urna. Proin auctor ante in augue tincidunt
-    tempor. Proin pellentesque vulputate odio, ac gravida nulla posuere
-    efficitur. Aenean at velit vel dolor blandit molestie. Mauris laoreet
-    commodo quam, non luctus nibh ullamcorper in. Class aptent taciti sociosqu
-    ad litora torquent per conubia nostra, per inceptos himenaeos.
-
-    Nulla varius finibus volutpat. Mauris molestie lorem tincidunt, iaculis
-    libero at, gravida ante. Phasellus at felis eu neque suscipit suscipit.
-    Integer ullamcorper, dui nec pretium ornare, urna dolor consequat libero,
-    in feugiat elit lorem euismod lacus. Pellentesque sit amet dolor mollis,
-    auctor urna non, tempus sem.
-
-  \end{block}
-
-  \begin{block}{References}
-
-    \nocite{*}
-    \footnotesize{\bibliographystyle{plainnat}\bibliography{poster}}
-
-  \end{block}
-
-\end{column}
-
-\separatorcolumn
-\end{columns}
 \end{frame}
 
 \end{document}
