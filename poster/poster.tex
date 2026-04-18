@@ -21,6 +21,7 @@
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.14}
 \usepackage{anyfontsize}
+\usepackage{enumitem}
 
 % ====================
 % Lengths
@@ -40,6 +41,9 @@
 
 \newcommand{\separatorcolumn}{\begin{column}{\sepwidth}\end{column}}
 
+% Customs
+\setlist{label=\textbullet, itemsep=0.3em, topsep=0.5em, parsep=0.3em}
+
 % ====================
 % Title
 % ====================
@@ -54,8 +58,7 @@
 % Footer (optional)
 % ====================
 
-\footercontent{
-\href{https://sitee.pw.edu.pl/}{sitee.pw.edu.pl}}
+\footercontent{\href{https://sitee.pw.edu.pl/}{sitee.pw.edu.pl}}
 % (can be left out to remove footer)
 
 % ====================
@@ -63,8 +66,8 @@
 % ====================
 
 % use this to include logos on the left and/or right side of the header:
-\logoright{\includegraphics[height=6cm]{logos/logo_ee_big.png}}
 \logoleft{\includegraphics[height=6cm]{logos/wut_logo.png}}
+\logoright{\includegraphics[height=5.5cm]{logos/logo_ee_big.png}}
 
 % ====================
 % Body
@@ -77,75 +80,78 @@
 % ==========================================
 % OUTER LAYOUT: Left Mega-Column & Right Column
 % ==========================================
-\begin{columns}[t]
+\begin{columns}[T]
 \separatorcolumn
 
 % --------------------------------------------------------
 % LEFT MEGA-COLUMN (Spans Cols 1 & 2)
 % --------------------------------------------------------
-\begin{column}{\twocolwidth}
+\begin{column}[T]{\twocolwidth}
 
     % Nested Columns for the top text blocks
-    \begin{columns}[t]
+    \begin{columns}[t,totalwidth=\twocolwidth]
         
         % --- Nested Column 1 ---
-        \begin{column}{\colwidth}
+        \begin{column}[t]{\colwidth}
           \begin{block}{Introduction}
-            The widespread use of abdominal Computed Tomography (CT) imaging has led to a significant increase in the detection of asymptomatic adrenal masses (incidentalomas). 
+            The widespread use of abdominal Computed Tomography (CT) imaging has led to a \textbf{significant increase in the detection} of asymptomatic adrenal masses (incidentalomas). 
             
-            Detecting and characterizing small, subtle changes within the adrenal glands is a recognized challenge. Standard radiological assessment relies mostly on morphological evaluation and mean attenuation values expressed in Hounsfield Units (HU). 
+            Detecting and characterizing small, subtle changes within the adrenal glands is a \textbf{recognized challenge}. Standard radiological assessment relies mostly on morphological evaluation and mean attenuation values expressed in Hounsfield Units (HU).
             
-            However, \textbf{human visual perception is limited} in its ability to recognize complex, textural patterns and subtle spatial heterogeneity within the tissue. Maximizing the information extracted from standard, non-invasive CT scans is highly desirable.
+            However, human visual perception is limited in its ability to recognize complex, textural patterns and subtle spatial heterogeneity within the tissue. Maximizing the information extracted from non-invasive CT scans is highly desirable.
           \end{block}
         
           \begin{block}{Literature Context}
-            Current research utilizes radiomics almost exclusively to extract quantitative features from the entire segmented adrenal gland volume to train \textbf{"black-box" machine learning classifiers}. 
+            Current research utilizes radiomics almost exclusively to extract quantitative features from the entire segmented adrenal gland volume to train "black-box" machine learning classifiers.
             
-            There is a notable gap concerning the \textit{visual representation} of these features. To address this, we present a proof-of-concept pipeline utilizing voxel-wise feature mapping to enhance the visual exploration of adrenal tissue homogeneity.
+            Consequently, there is a \textbf{notable gap} concerning the visual representation of these features. While voxel-wise feature maps have not been extensively explored in adrenal glands, they have shown significant potential in other abdominal organs. 
             
-            \begin{itemize}
-              \item \textbf{Voxel-wise calculation:} Parameters are computed locally rather than aggregated.
-              \item \textbf{Visual overlay:} Maps are imported into 3D Slicer to amplify structural boundaries.
-            \end{itemize}
+            Notably, studies on liver imaging demonstrated that mapping specific features, such as \textbf{First Order Root Mean Squared (RMS)}, provides higher visual contrast for poorly defined lesions. Inspired by these findings, a proof-of-concept pipeline is presented to enhance the visual exploration of adrenal tissue homogeneity.
+          \end{block}
+
+          \begin{block}{Dataset}
+            To evaluate the proposed pipeline under realistic conditions, the \textbf{Merlin dataset} from Stanford University was utilized. It directly pairs heterogeneous real-world CT scans with detailed radiology reports. 
+            
+            This combination is crucial, as it enables the precise selection and verification of well-documented cases featuring small adrenal structural changes across diverse scanners and acquisition phases. The associated radiological reports serve as a reliable clinical ground truth to validate qualitative visual assessments.
           \end{block}
         \end{column}
-        
-        \separatorcolumn
-        
+                
         % --- Nested Column 2 ---
-        \begin{column}{\colwidth}
-          \begin{block}{Materials and Methods}
-            \heading{Dataset}
-            To evaluate the proposed pipeline under realistic conditions, we utilized the \textbf{Merlin dataset} from Stanford University. It pairs heterogeneous Real World Data (RWD) CT scans with detailed radiology reports.
-            
+        \begin{column}[t]{\colwidth}
+          \begin{block}{Methods}
             \heading{Automated Adrenal Segmentation}
             To isolate the adrenal glands, automated segmentation was performed using \textbf{TotalSegmentator}, an out-of-the-box tool based on the nnU-Net framework. Extraction was explicitly restricted to the left and right adrenal glands to optimize computational efficiency.
             
             \heading{Feature Map Generation}
-            Voxel-wise radiomic feature maps were generated using the \textbf{PyRadiomics} library on original CT images without prior resampling.
+            Voxel-wise radiomic feature maps were generated using the \textbf{PyRadiomics} library on original CT images without prior resampling. The following parameters were used:
         
             \begin{itemize}
                 \item \textbf{Discretization:} Fixed bin width of 25 HU.
                 \item \textbf{Sliding Window:} Kernel radius of 2 ($5 \times 5 \times 5$ voxels).
+                \item \textbf{Extraction constraint:} Strictly confined to the organ boundaries to prevent background voxel skewing.
                 \item \textbf{Normalization:} Voxel values within the mask were clipped (0.5th to 99.5th percentiles) and linearly scaled to a $[0, 1]$ range.
             \end{itemize}
-            
-            Because automated segmentation models often crop margins, restricting calculations strictly to the initial mask can hide boundary anomalies. The pipeline outputs two versions: one using the strict mask, and another \textbf{dilated by an approximate 5 mm margin}.
+            An overview of the workflow is shown in Fig.~1.
           \end{block}
+
+            \begin{block}{Results and Discussion}
+              Out of the four radiomic features tested, the RMS map consistently provided the highest visual contrast for textural deviations. Other features, like GLCM Sum Entropy, highlighted certain boundaries but proved too noisy for clear visual evaluation.
+
+              Figures~2--5 illustrate a clinical case (42-year-old male) showcasing both adrenal glands. The right adrenal gland serves as a healthy baseline, exhibiting almost uniform appearance. In contrast, the left adrenal gland contains a \textbf{1.2 cm intermediate attenuation nodule}.
+              
+              While distinguishing the subtle textural differences on the baseline HU map requires significant effort, the \textbf{RMS map amplifies local heterogeneity}. This draws immediate attention to the anomaly. The 3D rendering allows rapid assessment of the anomaly's distribution throughout the organ, which is vital since early-stage incidentalomas often present as subtle variations before obvious anatomical deformation.
+            \end{block}
         \end{column}
         
     \end{columns}
 
-    \vspace{2em} % Adds some breathing room before the image
-
     % 2-Column Wide Image Block (Still inside the Left Mega-Column)
-    \begin{block}{Processing Pipeline Overview}
-      \begin{figure}
-        \centering
-        \includegraphics[width=0.95\textwidth]{img/pipeline.compressed.pdf}
-        \caption{Overview of the proposed processing pipeline: segmentation, morphological dilation, voxel-wise extraction, and 3D visualization.}
-      \end{figure}
-    \end{block}
+    \begin{figure}
+      \centering
+      \includegraphics[width=0.99\textwidth]{img/pipeline-poster.pdf}
+      \caption{Overview of the proposed processing pipeline: segmentation, voxel-wise extraction, and 3D visualization.}
+      \label{fig:pipeline-poster}
+    \end{figure}
 
 \end{column}
 
@@ -154,46 +160,41 @@
 % --------------------------------------------------------
 % RIGHT COLUMN (Continuous Col 3)
 % --------------------------------------------------------
-\begin{column}{\colwidth}
-
-  \begin{block}{Results and Discussion}
-    \heading{Visual Enhancement of Anomalies}
-    Out of the four radiomic features tested, the \textbf{First Order Root Mean Squared (RMS)} map consistently provided the highest visual contrast for textural deviations.
-
-    Below is a clinical case (42-year-old male) with a \textbf{1.2 cm intermediate attenuation nodule} in the left adrenal gland. Distinguishing subtle differences on the baseline HU map requires effort. The RMS map amplifies local heterogeneity, drawing immediate visual attention.
-
-    \vspace{1em}
-    \begin{columns}
-        \begin{column}{0.48\textwidth}
-            \begin{figure}
-                \includegraphics[width=\textwidth]{img/masked-baseline.pdf}
-                \caption{Masked HU values.}
-            \end{figure}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{figure}
-                \includegraphics[width=\textwidth]{img/map-rms.pdf}
-                \caption{RMS feature map.}
-            \end{figure}
-        \end{column}
-    \end{columns}
-    \vspace{1em}
-    
-    \begin{figure}
-      \centering
-      \includegraphics[width=0.8\linewidth]{img/map-rms-3d.pdf}
-      \caption{3D volumetric rendering of the RMS feature map.}
-    \end{figure}
-    
-    \heading{Impact of Segmentation Margins}
-    TotalSegmentator frequently defined overly conservative boundaries. Dilating the mask by a \textbf{5 mm margin} prior to radiomic extraction effectively mitigated this issue, allowing the sliding window algorithm to capture the transitional texture at the organ's edge.
-  \end{block}
+\begin{column}[T]{\colwidth}
+  \begin{figure}
+    \centering
+    \includegraphics[width=0.9\linewidth]{img/original.pdf}
+    \vspace{-0.5em}
+    \caption{Original CT with segmentation bounding boxes.}
+    \label{fig:original}
+  \end{figure}
+  \begin{figure}
+    \centering
+    \includegraphics[width=0.9\linewidth]{img/masked-baseline.pdf}
+    \vspace{-0.5em}
+    \caption{Masked raw HU values.}
+    \label{fig:masked-baseline}
+  \end{figure}
+  \begin{figure}
+    \centering
+    \includegraphics[width=0.9\linewidth]{img/map-rms.pdf}
+    \vspace{-0.5em}
+    \caption{Generated RMS feature map.}
+    \label{fig:map-rms}
+  \end{figure}
+  \begin{figure}
+    \centering
+    \includegraphics[width=0.9\linewidth]{img/map-rms-3d.pdf}
+    \vspace{-0.5em}
+    \caption{3D rendering of the RMS feature map.}
+    \label{fig:map-rms-3d}
+  \end{figure}
 
   \begin{alertblock}{Conclusion and Future Work}
     \begin{itemize}
         \item \textbf{Visual Contrast:} Specific radiomic parameters, particularly the RMS feature, substantially enhance the visual contrast of small adrenal anomalies compared to standard CT imaging.
-        \item \textbf{Practical Adjustments:} Introducing a 5 mm morphological dilation overcomes the boundary cropping limitations of automated segmentation models.
-        \item \textbf{Future Directions:} While promising as an exploratory visual aid, future studies must include quantitative reader studies with expert radiologists and evaluate perceptually optimized colormaps.
+        \item \textbf{Clinical Potential:} This approach shows strong promise as an exploratory visual aid, potentially supporting radiologists by drawing immediate attention to subtle incidentalomas.
+        \item \textbf{Future Directions:} While these initial results are promising, future studies must include quantitative reader studies with expert radiologists and evaluate perceptually optimized colormaps.
     \end{itemize}
   \end{alertblock}
 
