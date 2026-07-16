@@ -2,20 +2,17 @@
 
 import argparse
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import SimpleITK as sitk
-from scipy.ndimage import binary_dilation, generate_binary_structure
 from radiomics import featureextractor
 
 
 DEFAULT_LABEL_IDS = [8, 9]  # adrenal glands in TotalSegmentator
 DEFAULT_OUTPUT_ROOT = Path("outputs")
-DEFAULT_MARGIN_MM = 5.0
 CROP_PAD_VOXELS = 3
-NORM_P_LOW = 0.5
-NORM_P_HIGH = 99.5
+NORM_P_LOW = 0.0
+NORM_P_HIGH = 100.0
 FEATURE_NAMES = (
     "intensity",
     "sumentropy",
@@ -83,17 +80,13 @@ def np_to_sitk_with_ref(arr: np.ndarray, reference: sitk.Image) -> sitk.Image:
 
 def normalize_inside_mask(
     arr: np.ndarray,
-    stats_mask: np.ndarray,
-    output_mask: Optional[np.ndarray] = None,
+    mask: np.ndarray,
     p_low: float = 1.0,
     p_high: float = 99.0,
 ) -> tuple[np.ndarray, dict]:
-    """Normalize values by mask percentiles and write into output mask."""
-    if output_mask is None:
-        output_mask = stats_mask
-
+    """Normalize values by mask percentiles and write inside the same mask."""
     out = np.zeros_like(arr, dtype=np.float32)
-    vals = arr[stats_mask]
+    vals = arr[mask]
     if vals.size == 0:
         return out, {"n_voxels": 0}
 
@@ -104,7 +97,7 @@ def normalize_inside_mask(
         hi = float(vals.max())
     denom = hi - lo
     if denom <= 0:
-        out[output_mask] = 1.0
+        out[mask] = 1.0
         return out, {
             "n_voxels": int(vals.size),
             "min": float(vals.min()),
@@ -115,7 +108,7 @@ def normalize_inside_mask(
 
     clipped = np.clip(arr, lo, hi)
     norm = (clipped - lo) / denom
-    out[output_mask] = norm[output_mask].astype(np.float32)
+    out[mask] = norm[mask].astype(np.float32)
     return out, {
         "n_voxels": int(vals.size),
         "min": float(vals.min()),
@@ -151,18 +144,6 @@ def resolve_features(features: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 # Mask & crop helpers
 # ---------------------------------------------------------------------------
-
-
-def dilate_mask_mm(
-    mask: np.ndarray,
-    spacing_zyx: tuple[float, ...],
-    margin_mm: float,
-) -> np.ndarray:
-    """Dilate a binary mask by an approximate physical margin."""
-    min_spacing = min(spacing_zyx)
-    iterations = max(1, int(np.ceil(margin_mm / min_spacing)))
-    struct = generate_binary_structure(3, 1)
-    return binary_dilation(mask, structure=struct, iterations=iterations).astype(np.bool_)
 
 
 def compute_crop_region(
@@ -297,7 +278,7 @@ def save_feature_outputs(
     feature_name: str,
     raw_arr: np.ndarray,
     norm_arr: np.ndarray,
-    analysis_mask_arr: np.ndarray,
+    roi_mask_arr: np.ndarray,
     reference_image: sitk.Image,
     save_raw: bool,
 ) -> list[Path]:
@@ -307,7 +288,7 @@ def save_feature_outputs(
     saved_paths = [norm_path]
     if save_raw:
         raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
-        raw_masked = keep_values_inside_mask(raw_arr, analysis_mask_arr)
+        raw_masked = keep_values_inside_mask(raw_arr, roi_mask_arr)
         sitk.WriteImage(np_to_sitk_with_ref(raw_masked, reference_image), str(raw_path))
         saved_paths.append(raw_path)
     return saved_paths
@@ -337,33 +318,23 @@ def load_full_volumes(
     return img_sitk_full, img_arr_full, seg_arr_full
 
 
-def build_cropped_analysis_inputs(
+def build_cropped_roi_inputs(
     img_sitk_full: sitk.Image,
     img_arr_full: np.ndarray,
     seg_arr_full: np.ndarray,
     labels: list[int],
-    margin_mm: float,
-) -> tuple[sitk.Image, np.ndarray, np.ndarray, np.ndarray, sitk.Image]:
-    """Build ROI masks and return cropped image, arrays, and analysis mask image."""
-    spacing_xyz = img_sitk_full.GetSpacing()  # SimpleITK returns x,y,z
-    spacing_zyx = tuple(reversed(spacing_xyz))
-
+) -> tuple[sitk.Image, np.ndarray, np.ndarray, sitk.Image]:
+    """Build cropped ROI inputs and return image, arrays, and ROI mask image."""
     roi_mask_full = np.isin(seg_arr_full, labels)
     if not np.any(roi_mask_full):
         raise ValueError(f"No voxels found for labels {labels}")
 
-    if margin_mm > 0:
-        analysis_mask_full = dilate_mask_mm(roi_mask_full, spacing_zyx, margin_mm)
-    else:
-        analysis_mask_full = roi_mask_full.copy()
-
     print("Full image shape (z,y,x):", img_arr_full.shape)
     print("ROI voxels:", int(roi_mask_full.sum()))
-    print("Analysis mask voxels (dilated):", int(analysis_mask_full.sum()))
-    print("Image spacing (x,y,z):", spacing_xyz)
+    print("Image spacing (x,y,z):", img_sitk_full.GetSpacing())
 
     index_zyx, size_zyx = compute_crop_region(
-        analysis_mask_full,
+        roi_mask_full,
         img_arr_full.shape,
         pad_voxels=CROP_PAD_VOXELS,
     )
@@ -372,23 +343,20 @@ def build_cropped_analysis_inputs(
     img_sitk = crop_sitk(img_sitk_full, index_zyx, size_zyx)
     img_arr = crop_numpy(img_arr_full, index_zyx, size_zyx)
     roi_mask_arr = crop_numpy(roi_mask_full, index_zyx, size_zyx)
-    analysis_mask_arr = crop_numpy(analysis_mask_full, index_zyx, size_zyx)
-    mask_sitk = np_to_sitk_with_ref(analysis_mask_arr.astype(np.uint8), img_sitk)
+    roi_mask_sitk = np_to_sitk_with_ref(roi_mask_arr.astype(np.uint8), img_sitk)
 
     print("Cropped shape (z,y,x):", img_arr.shape)
     print("ROI voxels (cropped):", int(roi_mask_arr.sum()))
-    print("Analysis mask voxels (cropped):", int(analysis_mask_arr.sum()))
     print("Image origin:", img_sitk.GetOrigin())
-    return img_sitk, img_arr, roi_mask_arr, analysis_mask_arr, mask_sitk
+    return img_sitk, img_arr, roi_mask_arr, roi_mask_sitk
 
 
 def process_features_and_save(
     selected_features: list[str],
     img_arr: np.ndarray,
     img_sitk: sitk.Image,
-    mask_sitk: sitk.Image,
+    roi_mask_sitk: sitk.Image,
     roi_mask_arr: np.ndarray,
-    analysis_mask_arr: np.ndarray,
     radiomics_settings: dict,
     output_dir: Path,
     base: str,
@@ -405,14 +373,13 @@ def process_features_and_save(
             map_arr, map_key = compute_radiomics_map(
                 feature_id=feature_name,
                 image=img_sitk,
-                mask=mask_sitk,
+                mask=roi_mask_sitk,
                 settings=radiomics_settings,
             )
 
         norm_arr, norm_stats = normalize_inside_mask(
             map_arr,
             roi_mask_arr,
-            output_mask=analysis_mask_arr,
             p_low=NORM_P_LOW,
             p_high=NORM_P_HIGH,
         )
@@ -423,7 +390,7 @@ def process_features_and_save(
             feature_name=feature_name,
             raw_arr=map_arr,
             norm_arr=norm_arr,
-            analysis_mask_arr=analysis_mask_arr,
+            roi_mask_arr=roi_mask_arr,
             reference_image=img_sitk,
             save_raw=save_raw,
         )
@@ -449,20 +416,14 @@ def save_mask_outputs(
     base: str,
     labels_token: str,
     roi_mask_arr: np.ndarray,
-    analysis_mask_arr: np.ndarray,
     reference_image: sitk.Image,
 ) -> list[Path]:
-    """Save ROI and analysis masks and return their output paths."""
+    """Save the ROI mask and return its output path."""
     roi_path = output_dir / f"{base}_{labels_token}_roi_mask.nii.gz"
-    analysis_path = output_dir / f"{base}_{labels_token}_analysis_mask.nii.gz"
     sitk.WriteImage(
         np_to_sitk_with_ref(roi_mask_arr.astype(np.uint8), reference_image), str(roi_path),
     )
-    sitk.WriteImage(
-        np_to_sitk_with_ref(analysis_mask_arr.astype(np.uint8), reference_image),
-        str(analysis_path),
-    )
-    return [roi_path, analysis_path]
+    return [roi_path]
 
 
 # ---------------------------------------------------------------------------
@@ -474,8 +435,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build and return the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Compute enhancement maps inside a segmentation ROI with configurable "
-            "margin. Uses original image intensities (no masking) for accurate "
+            "Compute enhancement maps inside a segmentation ROI. Uses original "
+            "image intensities (no masking) for accurate "
             "spatial filter responses near boundaries."
         )
     )
@@ -494,10 +455,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory. Defaults to outputs/<case_id>.",
     )
     parser.add_argument("--labels", type=int, nargs="+", default=DEFAULT_LABEL_IDS)
-    parser.add_argument(
-        "--margin-mm", type=float, default=DEFAULT_MARGIN_MM,
-        help="Dilation margin around the segmentation mask (mm). 0 = tight mask only.",
-    )
     parser.add_argument(
         "--features",
         nargs="+",
@@ -565,34 +522,28 @@ def main() -> None:
     print("Segmentation:", seg_path.resolve())
     print("Output dir:", output_dir.resolve())
     print("Label IDs:", labels)
-    print("Margin:", args.margin_mm, "mm")
     print("Selected features:", selected_features)
     print("Radiomics settings:", radiomics_settings)
     print("Save raw maps:", bool(args.raw))
     validate_input_paths(image_path, seg_path)
     img_sitk_full, img_arr_full, seg_arr_full = load_full_volumes(image_path, seg_path)
-    img_sitk, img_arr, roi_mask_arr, analysis_mask_arr, mask_sitk = build_cropped_analysis_inputs(
+    img_sitk, img_arr, roi_mask_arr, roi_mask_sitk = build_cropped_roi_inputs(
         img_sitk_full=img_sitk_full,
         img_arr_full=img_arr_full,
         seg_arr_full=seg_arr_full,
         labels=labels,
-        margin_mm=args.margin_mm,
     )
 
     # Free full arrays after crop; everything below uses cropped data only.
     del img_arr_full, seg_arr_full
 
-    if args.margin_mm > 0:
-        base = f"{case_id}-margin-{args.margin_mm:g}mm"
-    else:
-        base = case_id
+    base = case_id
     saved_paths = process_features_and_save(
         selected_features=selected_features,
         img_arr=img_arr,
         img_sitk=img_sitk,
-        mask_sitk=mask_sitk,
+        roi_mask_sitk=roi_mask_sitk,
         roi_mask_arr=roi_mask_arr,
-        analysis_mask_arr=analysis_mask_arr,
         radiomics_settings=radiomics_settings,
         output_dir=output_dir,
         base=base,
@@ -605,7 +556,6 @@ def main() -> None:
             base=base,
             labels_token=labels_token,
             roi_mask_arr=roi_mask_arr,
-            analysis_mask_arr=analysis_mask_arr,
             reference_image=img_sitk,
         )
     )

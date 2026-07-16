@@ -14,24 +14,12 @@ python total_seg.py `
 # Python 3.9 for feature map creation (pyradiomics not compatible with newer Python)
 & .venv39/Scripts/Activate.ps1
 
-# without margin
+# feature maps
 python seg_enhance.py `
     --image ".\data\$caseId.nii.gz" `
     --segmentation ".\outputs\$caseId\$caseId-seg.nii.gz" `
-    --output-dir ".\outputs\$caseId\no-margin" `
+    --output-dir ".\outputs\$caseId\features" `
     --labels 8 9 `
-    --margin-mm 0 `
-    --features intensity sumentropy rootmeansquared gldm_glnu glrlm_glnu `
-    --bin-width 25 `
-    --kernel-radius 2
-
-# with small margin
-python seg_enhance.py `
-    --image ".\data\$caseId.nii.gz" `
-    --segmentation ".\outputs\$caseId\$caseId-seg.nii.gz" `
-    --output-dir ".\outputs\$caseId\margin" `
-    --labels 8 9 `
-    --margin-mm 5 `
     --features intensity sumentropy rootmeansquared gldm_glnu glrlm_glnu `
     --bin-width 25 `
     --kernel-radius 2 `
