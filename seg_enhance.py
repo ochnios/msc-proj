@@ -71,6 +71,14 @@ def strip_nii_suffix(path: Path) -> str:
     return path.stem
 
 
+def format_number_token(value: float) -> str:
+    """Format a numeric value for a stable filename token."""
+    value_float = float(value)
+    if value_float.is_integer():
+        return str(int(value_float))
+    return format(value_float, "g").replace(".", "p")
+
+
 def np_to_sitk_with_ref(arr: np.ndarray, reference: sitk.Image) -> sitk.Image:
     """Convert a numpy array to a SimpleITK image with copied metadata."""
     out = sitk.GetImageFromArray(arr)
@@ -276,6 +284,7 @@ def save_feature_outputs(
     base: str,
     labels_token: str,
     feature_name: str,
+    output_suffix: str,
     raw_arr: np.ndarray,
     norm_arr: np.ndarray,
     roi_mask_arr: np.ndarray,
@@ -283,11 +292,11 @@ def save_feature_outputs(
     save_raw: bool,
 ) -> list[Path]:
     """Save normalized map and optionally raw map; return output paths."""
-    norm_path = output_dir / f"{base}_{labels_token}_{feature_name}_norm01.nii.gz"
+    norm_path = output_dir / f"{base}_{labels_token}_{feature_name}{output_suffix}_norm01.nii.gz"
     sitk.WriteImage(np_to_sitk_with_ref(norm_arr, reference_image), str(norm_path))
     saved_paths = [norm_path]
     if save_raw:
-        raw_path = output_dir / f"{base}_{labels_token}_{feature_name}_raw.nii.gz"
+        raw_path = output_dir / f"{base}_{labels_token}_{feature_name}{output_suffix}_raw.nii.gz"
         raw_masked = keep_values_inside_mask(raw_arr, roi_mask_arr)
         sitk.WriteImage(np_to_sitk_with_ref(raw_masked, reference_image), str(raw_path))
         saved_paths.append(raw_path)
@@ -362,6 +371,7 @@ def process_features_and_save(
     base: str,
     labels_token: str,
     save_raw: bool,
+    radiomics_output_suffix: str,
 ) -> list[Path]:
     """Compute selected features, save normalized maps, and optionally raw maps."""
     saved_paths: list[Path] = []
@@ -369,6 +379,7 @@ def process_features_and_save(
         if feature_name == "intensity":
             map_arr = img_arr.astype(np.float32)
             map_key = "original_intensity"
+            output_suffix = ""
         else:
             map_arr, map_key = compute_radiomics_map(
                 feature_id=feature_name,
@@ -376,6 +387,7 @@ def process_features_and_save(
                 mask=roi_mask_sitk,
                 settings=radiomics_settings,
             )
+            output_suffix = radiomics_output_suffix
 
         norm_arr, norm_stats = normalize_inside_mask(
             map_arr,
@@ -388,6 +400,7 @@ def process_features_and_save(
             base=base,
             labels_token=labels_token,
             feature_name=feature_name,
+            output_suffix=output_suffix,
             raw_arr=map_arr,
             norm_arr=norm_arr,
             roi_mask_arr=roi_mask_arr,
@@ -511,6 +524,10 @@ def main() -> None:
     radiomics_settings["binWidth"] = float(args.bin_width)
     radiomics_settings["kernelRadius"] = int(args.kernel_radius)
     radiomics_settings["voxelBatch"] = int(args.voxel_batch)
+    radiomics_output_suffix = (
+        f"_bin{format_number_token(args.bin_width)}"
+        f"_kernel{int(args.kernel_radius)}"
+    )
 
     image_path: Path = args.image
     seg_path: Path = args.segmentation
@@ -549,6 +566,7 @@ def main() -> None:
         base=base,
         labels_token=labels_token,
         save_raw=bool(args.raw),
+        radiomics_output_suffix=radiomics_output_suffix,
     )
     saved_paths.extend(
         save_mask_outputs(

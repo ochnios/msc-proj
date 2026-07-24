@@ -269,39 +269,47 @@ def compute_robust_cnr(
     }
 
 
-def print_results(
+def build_results_row(
     hu_classic: dict,
     feature_classic: dict,
     hu_robust: dict,
     feature_robust: dict,
-) -> None:
-    """Print computed metrics to stdout."""
+) -> dict[str, float]:
+    """Build a flat result row for console output or CSV export."""
     delta_cnr = feature_classic["cnr"] - hu_classic["cnr"]
     delta_rcnr = feature_robust["rcnr"] - hu_robust["rcnr"]
+    # Order is important here for correct CSV output
+    return {
+        "mean_fg_hu": hu_classic["mean_fg"],
+        "mean_bg_hu": hu_classic["mean_bg"],
+        "std_bg_hu": hu_classic["std_bg"],
+        "cnr_hu": hu_classic["cnr"],
+        "mean_fg_feature": feature_classic["mean_fg"],
+        "mean_bg_feature": feature_classic["mean_bg"],
+        "std_bg_feature": feature_classic["std_bg"],
+        "cnr_feature": feature_classic["cnr"],
+        "median_fg_hu": hu_robust["median_fg"],
+        "median_bg_hu": hu_robust["median_bg"],
+        "iqr_bg_hu": hu_robust["iqr_bg"],
+        "rcnr_hu": hu_robust["rcnr"],
+        "median_fg_feature": feature_robust["median_fg"],
+        "median_bg_feature": feature_robust["median_bg"],
+        "iqr_bg_feature": feature_robust["iqr_bg"],
+        "rcnr_feature": feature_robust["rcnr"],
+        "delta_cnr": float(delta_cnr),
+        "delta_rcnr": float(delta_rcnr),
+    }
 
+
+def print_results(results_row: dict[str, float]) -> None:
+    """Print computed metrics to stdout."""
     print("Results:")
-    print("mean_fg_hu:", hu_classic["mean_fg"])
-    print("mean_bg_hu:", hu_classic["mean_bg"])
-    print("std_bg_hu:", hu_classic["std_bg"])
-    print("cnr_hu:", hu_classic["cnr"])
+    for key, value in results_row.items():
+        print(f"{key}: {value}")
 
-    print("mean_fg_feature:", feature_classic["mean_fg"])
-    print("mean_bg_feature:", feature_classic["mean_bg"])
-    print("std_bg_feature:", feature_classic["std_bg"])
-    print("cnr_feature:", feature_classic["cnr"])
-
-    print("median_fg_hu:", hu_robust["median_fg"])
-    print("median_bg_hu:", hu_robust["median_bg"])
-    print("iqr_bg_hu:", hu_robust["iqr_bg"])
-    print("rcnr_hu:", hu_robust["rcnr"])
-
-    print("median_fg_feature:", feature_robust["median_fg"])
-    print("median_bg_feature:", feature_robust["median_bg"])
-    print("iqr_bg_feature:", feature_robust["iqr_bg"])
-    print("rcnr_feature:", feature_robust["rcnr"])
-
-    print("delta_cnr:", float(delta_cnr))
-    print("delta_rcnr:", float(delta_rcnr))
+def print_results_csv_row(results_row: dict[str, float]) -> None:
+    """Print one comma-separated metrics row for pipeline consumption."""
+    print(",".join(str(value) for value in results_row.values()))
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +349,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Path to the binary suspicious candidate ROI mask. It may be pasted onto the reference grid without resampling.",
     )
+    parser.add_argument(
+        "--csv-output",
+        action="store_true",
+        help="Also print one comma-separated metrics row for pipeline consumption.",
+    )
     return parser
 
 
@@ -356,6 +369,7 @@ def main() -> None:
     feature_path: Path = args.feature_map
     adrenal_mask_path: Path = args.adrenal_mask
     candidate_roi_path: Path = args.candidate_roi
+    csv_output = bool(args.csv_output)
 
     print("HU image:", hu_path.resolve())
     print("Feature map:", feature_path.resolve())
@@ -388,12 +402,15 @@ def main() -> None:
     feature_classic = compute_classic_cnr(fg_feature, bg_feature, label="feature map")
     hu_robust = compute_robust_cnr(fg_hu, bg_hu, label="HU image")
     feature_robust = compute_robust_cnr(fg_feature, bg_feature, label="feature map")
-    print_results(
+    results_row = build_results_row(
         hu_classic=hu_classic,
         feature_classic=feature_classic,
         hu_robust=hu_robust,
         feature_robust=feature_robust,
     )
+    print_results(results_row)
+    if csv_output:
+        print_results_csv_row(results_row)
 
 
 if __name__ == "__main__":
