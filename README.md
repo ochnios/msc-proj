@@ -10,13 +10,13 @@ This repository contains the experiment pipeline for a master's thesis project o
 Because of library compatibility, the pipeline is intended to run in **two separate Python environments**:
 
 * **Total volume segmentation (`total_seg.py`)**
-  * **Python**: **3.12** (as tested)
+  * **Python**: **3.14** (as tested)
   * **Requirements file**: `requirements-total-seg.txt`
   * Install with, for example:
 
     ```bash
-    python -m venv .venv312
-    .venv312\Scripts\activate  # Windows PowerShell / CMD
+    python -m venv .venv314
+    .venv314\Scripts\activate  # Windows PowerShell / CMD
     pip install -r requirements-total-seg.txt
     ```
 
@@ -31,7 +31,7 @@ Because of library compatibility, the pipeline is intended to run in **two separ
     pip install -r requirements-seg-enhance.txt
     ```
 
-You can then follow a workflow similar to `process.ps1`: first activate the **Python 3.12** environment and run `total_seg.py`, then activate the **Python 3.9** environment and run `seg_enhance.py` on the generated segmentation.
+You can then follow a workflow similar to `pipeline.ps1`: first activate the **Python 3.14** environment and run `total_seg.py`, then activate the **Python 3.9** environment and run `seg_enhance.py` on the generated segmentation.
 
 ## Pipeline steps
 

@@ -119,7 +119,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--ml",
-        "--no-ml",
         action=argparse.BooleanOptionalAction,
         default=DEFAULT_USE_ML,
         help="Save results in multilabel file or not.",

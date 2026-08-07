@@ -30,7 +30,7 @@ $cases = @(
 )
 
 # Stage 1: segmentation, once per unique case.
-& .venv312/Scripts/Activate.ps1
+& .venv314/Scripts/Activate.ps1
 
 $caseIds = $cases | Select-Object -ExpandProperty caseId -Unique
 foreach ($caseId in $caseIds) {
