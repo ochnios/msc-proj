@@ -29,8 +29,31 @@ $cases = @(
     [pscustomobject]@{ caseId = "AC4244c73"; category = "right"; type = "control" }
 )
 
+function Get-FeaturePaths {
+    param(
+        [string]$CaseId,
+        [string]$Side,
+        [int]$Label,
+        [string]$FeatureName,
+        [int]$BinWidth,
+        [int]$KernelRadius
+    )
+
+    $outputDir = ".\outputs\$CaseId\$Side"
+    $featureSuffix = "_bin${BinWidth}_kernel${KernelRadius}"
+
+    [pscustomobject]@{
+        OutputDir = $outputDir
+        HuImagePath = "$outputDir\$CaseId" + "_${Label}_intensity_raw.nii.gz"
+        FeatureMapPath = "$outputDir\$CaseId" + "_${Label}_${FeatureName}${featureSuffix}_raw.nii.gz"
+        NormalizedFeatureMapPath = "$outputDir\$CaseId" + "_${Label}_${FeatureName}${featureSuffix}_norm01.nii.gz"
+        AdrenalMaskPath = "$outputDir\$CaseId" + "_${Label}_roi_mask.nii.gz"
+        CandidateRoiPath = "$manualOutputsDir\$CaseId" + "_${Label}_seg_suspicious_candidate.nii.gz"
+    }
+}
+
 # Stage 1: segmentation, once per unique case.
-& .venv314/Scripts/Activate.ps1
+& .venv/Scripts/Activate.ps1
 
 $caseIds = $cases | Select-Object -ExpandProperty caseId -Unique
 foreach ($caseId in $caseIds) {
@@ -63,8 +86,8 @@ if (-not (Test-Path $contrastCsvPath)) {
     Set-Content -Path $contrastCsvPath -Value $contrastCsvHeader
 }
 
-# Stage 2: feature maps + suspicious-case contrast evaluation
-& .venv39/Scripts/Activate.ps1
+# Stage 2: feature maps (PyRadiomics requires Python 3.9).
+& .venv-pyradiomics/Scripts/Activate.ps1
 
 foreach ($case in $cases) {
     $caseId = $case.caseId
@@ -77,16 +100,18 @@ foreach ($case in $cases) {
     foreach ($binWidth in $binWidths) {
         foreach ($kernelRadius in $kernelRadii) {
             foreach ($featureName in $featureNames) {
-                $featureSuffix = "_bin${binWidth}_kernel${kernelRadius}"
-                $huImagePath = "$outputDir\$caseId" + "_${label}_intensity_raw.nii.gz"
-                $featureMapPath = "$outputDir\$caseId" + "_${label}_${featureName}${featureSuffix}_raw.nii.gz"
-                $adrenalMaskPath = "$outputDir\$caseId" + "_${label}_roi_mask.nii.gz"
-                $candidateRoiPath = "$manualOutputsDir\$caseId" + "_${label}_seg_suspicious_candidate.nii.gz"
+                $featurePaths = Get-FeaturePaths `
+                    -CaseId $caseId `
+                    -Side $side `
+                    -Label $label `
+                    -FeatureName $featureName `
+                    -BinWidth $binWidth `
+                    -KernelRadius $kernelRadius
                 $expectedFeatureOutputs = @(
-                    $huImagePath
-                    "$outputDir\$caseId" + "_${label}_${featureName}${featureSuffix}_norm01.nii.gz"
-                    $featureMapPath
-                    $adrenalMaskPath
+                    $featurePaths.HuImagePath
+                    $featurePaths.NormalizedFeatureMapPath
+                    $featurePaths.FeatureMapPath
+                    $featurePaths.AdrenalMaskPath
                 )
 
                 $missingFeatureOutputs = $expectedFeatureOutputs | Where-Object { -not (Test-Path $_) }
@@ -108,13 +133,36 @@ foreach ($case in $cases) {
                 else {
                     Write-Host "Feature maps already exist for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius), skipping: $outputDir"
                 }
+            }
+        }
+    }
+}
 
-                if ($type -ne "suspicious") {
-                    continue
-                }
+# Stage 3: contrast evaluation (uses only NumPy and SimpleITK, under Python 3.14).
+& .venv/Scripts/Activate.ps1
 
-                if (-not (Test-Path $candidateRoiPath)) {
-                    throw "Manual suspicious candidate ROI not found: $candidateRoiPath"
+foreach ($case in $cases) {
+    if ($case.type -ne "suspicious") {
+        continue
+    }
+
+    $caseId = $case.caseId
+    $side = $case.category
+    $label = if ($side -eq "right") { 8 } else { 9 }
+
+    foreach ($binWidth in $binWidths) {
+        foreach ($kernelRadius in $kernelRadii) {
+            foreach ($featureName in $featureNames) {
+                $featurePaths = Get-FeaturePaths `
+                    -CaseId $caseId `
+                    -Side $side `
+                    -Label $label `
+                    -FeatureName $featureName `
+                    -BinWidth $binWidth `
+                    -KernelRadius $kernelRadius
+
+                if (-not (Test-Path $featurePaths.CandidateRoiPath)) {
+                    throw "Manual suspicious candidate ROI not found: $($featurePaths.CandidateRoiPath)"
                 }
 
                 $csvRowPattern = "^$([regex]::Escape($caseId));$([regex]::Escape($side));suspicious;$label;$([regex]::Escape($featureName));$binWidth;$kernelRadius;"
@@ -126,10 +174,10 @@ foreach ($case in $cases) {
                 }
 
                 $contrastOutput = python .\contrast_eval.py `
-                    --hu-image $huImagePath `
-                    --feature-map $featureMapPath `
-                    --adrenal-mask $adrenalMaskPath `
-                    --candidate-roi $candidateRoiPath `
+                    --hu-image $featurePaths.HuImagePath `
+                    --feature-map $featurePaths.FeatureMapPath `
+                    --adrenal-mask $featurePaths.AdrenalMaskPath `
+                    --candidate-roi $featurePaths.CandidateRoiPath `
                     --csv-output 2>&1
 
                 $contrastOutput | ForEach-Object { Write-Host $_ }
@@ -145,7 +193,7 @@ foreach ($case in $cases) {
                 }
 
                 $metricValues = $metricValues | ForEach-Object { $_ -replace "\.", "," }
-                $csvRowValues = @($caseId, $side, $type, $label, $featureName, $binWidth, $kernelRadius) + $metricValues
+                $csvRowValues = @($caseId, $side, $case.type, $label, $featureName, $binWidth, $kernelRadius) + $metricValues
                 Add-Content -Path $contrastCsvPath -Value (($csvRowValues | ForEach-Object { $_.ToString() }) -join ";")
             }
         }

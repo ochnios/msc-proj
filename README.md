@@ -9,29 +9,29 @@ This repository contains the experiment pipeline for a master's thesis project o
 
 Because of library compatibility, the pipeline is intended to run in **two separate Python environments**:
 
-* **Total volume segmentation (`total_seg.py`)**
+* **Total volume segmentation and contrast evaluation (`total_seg.py`, `contrast_eval.py`)**
   * **Python**: **3.14** (as tested)
-  * **Requirements file**: `requirements-total-seg.txt`
+  * **Requirements file**: `requirements.txt`
   * Install with, for example:
 
     ```bash
-    python -m venv .venv314
-    .venv314\Scripts\activate  # Windows PowerShell / CMD
-    pip install -r requirements-total-seg.txt
+    python -m venv .venv
+    .venv\Scripts\activate  # Windows PowerShell / CMD
+    pip install -r requirements.txt
     ```
 
-* **Segmentation enhancement maps (`seg_enhance.py`)**
+* **Segmentation enhancement maps (`seg_enhance.py`, PyRadiomics)**
   * **Python**: **3.9** (required for `pyradiomics`)
-  * **Requirements file**: `requirements-seg-enhance.txt`
+  * **Requirements file**: `requirements-pyradiomics.txt`
   * Install with, for example:
 
     ```bash
-    python -m venv .venv39
-    .venv39\Scripts\activate  # Windows PowerShell / CMD
-    pip install -r requirements-seg-enhance.txt
+    python -m venv .venv-pyradiomics
+    .venv-pyradiomics\Scripts\activate  # Windows PowerShell / CMD
+    pip install -r requirements-pyradiomics.txt
     ```
 
-You can then follow a workflow similar to `pipeline.ps1`: first activate the **Python 3.14** environment and run `total_seg.py`, then activate the **Python 3.9** environment and run `seg_enhance.py` on the generated segmentation.
+The `pipeline.ps1` workflow activates the **Python 3.14** environment from `.venv` for `total_seg.py`, the **Python 3.9** environment from `.venv-pyradiomics` for `seg_enhance.py`, and returns to `.venv` for `contrast_eval.py`.
 
 ## Pipeline steps
 
