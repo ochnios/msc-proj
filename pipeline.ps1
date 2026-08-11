@@ -99,6 +99,7 @@ foreach ($case in $cases) {
 
     foreach ($binWidth in $binWidths) {
         foreach ($kernelRadius in $kernelRadii) {
+            $featurePathsByName = @{}
             foreach ($featureName in $featureNames) {
                 $featurePaths = Get-FeaturePaths `
                     -CaseId $caseId `
@@ -138,7 +139,7 @@ foreach ($case in $cases) {
     }
 }
 
-# Stage 3: contrast evaluation (uses only NumPy and SimpleITK, under Python 3.14).
+# Stage 3: contrast evaluation and visualization (under Python 3.14).
 & .venv/Scripts/Activate.ps1
 
 foreach ($case in $cases) {
@@ -152,6 +153,7 @@ foreach ($case in $cases) {
 
     foreach ($binWidth in $binWidths) {
         foreach ($kernelRadius in $kernelRadii) {
+            $featurePathsByName = @{}
             foreach ($featureName in $featureNames) {
                 $featurePaths = Get-FeaturePaths `
                     -CaseId $caseId `
@@ -160,6 +162,7 @@ foreach ($case in $cases) {
                     -FeatureName $featureName `
                     -BinWidth $binWidth `
                     -KernelRadius $kernelRadius
+                $featurePathsByName[$featureName] = $featurePaths
 
                 if (-not (Test-Path $featurePaths.CandidateRoiPath)) {
                     throw "Manual suspicious candidate ROI not found: $($featurePaths.CandidateRoiPath)"
@@ -195,6 +198,41 @@ foreach ($case in $cases) {
                 $metricValues = $metricValues | ForEach-Object { $_ -replace "\.", "," }
                 $csvRowValues = @($caseId, $side, $case.type, $label, $featureName, $binWidth, $kernelRadius) + $metricValues
                 Add-Content -Path $contrastCsvPath -Value (($csvRowValues | ForEach-Object { $_.ToString() }) -join ";")
+            }
+            $rmsPaths = $featurePathsByName["rootmeansquared"]
+            $sumEntropyPaths = $featurePathsByName["sumentropy"]
+            $glrlmGlnuPaths = $featurePathsByName["glrlm_glnu"]
+            $boardPath = "$($rmsPaths.OutputDir)\$caseId" + "_${label}_visual_eval_bin${binWidth}_kernel${kernelRadius}.png"
+
+            $requiredPaths = @(
+                $rmsPaths.HuImagePath
+                $rmsPaths.AdrenalMaskPath
+                $rmsPaths.CandidateRoiPath
+                $rmsPaths.FeatureMapPath
+                $sumEntropyPaths.FeatureMapPath
+                $glrlmGlnuPaths.FeatureMapPath
+            )
+            $missingPaths = $requiredPaths | Where-Object { -not (Test-Path $_) }
+            if ($missingPaths.Count -gt 0) {
+                throw "Visualization input missing for case $caseId ($side, bin=$binWidth, kernel=$kernelRadius): $($missingPaths -join ', ')"
+            }
+
+            if ((-not $overwrite) -and (Test-Path $boardPath)) {
+                Write-Host "Visualization board already exists for case $caseId ($side, bin=$binWidth, kernel=$kernelRadius), skipping: $boardPath"
+                continue
+            }
+
+            python .\visual_eval.py `
+                --hu-image $rmsPaths.HuImagePath `
+                --adrenal-mask $rmsPaths.AdrenalMaskPath `
+                --candidate-roi $rmsPaths.CandidateRoiPath `
+                --rms-map $rmsPaths.FeatureMapPath `
+                --sumentropy-map $sumEntropyPaths.FeatureMapPath `
+                --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
+                --output $boardPath
+
+            if ($LASTEXITCODE -ne 0) {
+                throw "Visualization failed for case $caseId ($side, bin=$binWidth, kernel=$kernelRadius)"
             }
         }
     }

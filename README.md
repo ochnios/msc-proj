@@ -224,3 +224,35 @@ python seg_enhance.py \
   --kernel-radius 3 \
   --voxel-batch 4000
 ```
+
+### 3. Visualization board – `visual_eval.py`
+
+**Purpose:** save a standardized four-panel axial board for one suspicious
+adrenal case: HU, RMS, GLCM Sum Entropy, and GLRLM Gray Level
+Non-Uniformity. It uses the raw feature maps generated with `--raw`.
+The HU panel has a fixed HU scale, and the three feature panels share one
+0–1 colorbar after their independent P1–P99 normalization.
+
+**Required inputs:**
+
+* `--hu-image` – CT image in HU.
+* `--adrenal-mask` – binary mask of the analysed adrenal gland.
+* `--candidate-roi` – binary suspicious candidate ROI mask.
+* `--rms-map`, `--sumentropy-map`, `--glrlm-glnu-map` – raw radiomic maps.
+* `--output` – output path ending in `.png` or `.pdf`.
+
+All NIfTI arrays must have identical dimensions. The script runs in the
+default Python 3.14 environment and requires Matplotlib.
+
+```powershell
+python visual_eval.py `
+  --hu-image <hu_image.nii.gz> `
+  --adrenal-mask <adrenal_mask.nii.gz> `
+  --candidate-roi <candidate_roi.nii.gz> `
+  --rms-map <rms_raw_map.nii.gz> `
+  --sumentropy-map <sumentropy_raw_map.nii.gz> `
+  --glrlm-glnu-map <glrlm_glnu_raw_map.nii.gz> `
+  --output <visualization_board.png>
+```
+
+Use `--show` to open the figure interactively after it is saved.
