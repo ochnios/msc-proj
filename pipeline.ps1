@@ -207,7 +207,7 @@ foreach ($case in $cases) {
             $rmsPaths = $featurePathsByName["rootmeansquared"]
             $sumEntropyPaths = $featurePathsByName["sumentropy"]
             $glrlmGlnuPaths = $featurePathsByName["glrlm_glnu"]
-            $boardPath = "$($rmsPaths.OutputDir)\$caseId" + "_${label}_visual_eval_bin${binWidth}_kernel${kernelRadius}.png"
+            $boardPath = ".\outputs\visual_eval\$type\$caseId" + "_${side}_visual_eval_bin${binWidth}_kernel${kernelRadius}.pdf"
 
             $requiredPaths = @(
                 $rmsPaths.HuImagePath
