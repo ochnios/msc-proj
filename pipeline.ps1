@@ -1,10 +1,10 @@
-$binWidths = @(10, 25)
-$kernelRadii = @(1, 2, 3)
+$binWidths = @(25)
+$kernelRadii = @(2)
 $featureNames = @("rootmeansquared", "sumentropy", "glrlm_glnu")
 $device = "cpu"
 $overwrite = $false
 $contrastCsvPath = ".\outputs\contrast_eval_results.csv"
-$contrastCsvHeader = "caseId;side;type;label;feature;binWidth;kernelRadius;mean_fg_hu;mean_bg_hu;std_bg_hu;cnr_hu;mean_fg_feature;mean_bg_feature;std_bg_feature;cnr_feature;median_fg_hu;median_bg_hu;iqr_bg_hu;rcnr_hu;median_fg_feature;median_bg_feature;iqr_bg_feature;rcnr_feature;delta_cnr;delta_rcnr"
+$contrastCsvHeader = "caseId;side;type;label;feature;binWidth;kernelRadius;mean_fg_hu;mean_bg_hu;std_bg_hu;cnr_hu;signed_mean_difference_hu;mean_fg_feature;mean_bg_feature;std_bg_feature;cnr_feature;signed_mean_difference_feature;median_fg_hu;median_bg_hu;iqr_bg_hu;rcnr_hu;signed_median_difference_hu;median_fg_feature;median_bg_feature;iqr_bg_feature;rcnr_feature;signed_median_difference_feature;foreground_voxels;background_voxels;delta_cnr;delta_rcnr"
 $manualOutputsDir = ".\outputs\manual"
 
 # category: left/right, type: suspicious/control
@@ -78,9 +78,15 @@ foreach ($caseId in $caseIds) {
     }
 }
 
-# Reset aggregate CSV only when a full overwrite run is requested.
-if ($overwrite -and (Test-Path $contrastCsvPath)) {
-    Remove-Item $contrastCsvPath
+# Reset aggregate CSV only on an explicit overwrite; otherwise reject stale schemas.
+if (Test-Path $contrastCsvPath) {
+    $existingCsvHeader = Get-Content -Path $contrastCsvPath -TotalCount 1
+    if ($overwrite) {
+        Remove-Item $contrastCsvPath
+    }
+    elseif ($existingCsvHeader -ne $contrastCsvHeader) {
+        throw "Contrast CSV schema differs from the current evaluation output. Set `$overwrite to `$true to regenerate it."
+    }
 }
 if (-not (Test-Path $contrastCsvPath)) {
     Set-Content -Path $contrastCsvPath -Value $contrastCsvHeader
@@ -143,12 +149,9 @@ foreach ($case in $cases) {
 & .venv/Scripts/Activate.ps1
 
 foreach ($case in $cases) {
-    if ($case.type -ne "suspicious") {
-        continue
-    }
-
     $caseId = $case.caseId
     $side = $case.category
+    $type = $case.type
     $label = if ($side -eq "right") { 8 } else { 9 }
 
     foreach ($binWidth in $binWidths) {
@@ -164,40 +167,42 @@ foreach ($case in $cases) {
                     -KernelRadius $kernelRadius
                 $featurePathsByName[$featureName] = $featurePaths
 
-                if (-not (Test-Path $featurePaths.CandidateRoiPath)) {
-                    throw "Manual suspicious candidate ROI not found: $($featurePaths.CandidateRoiPath)"
+                if ($type -eq "suspicious") {
+                    if (-not (Test-Path $featurePaths.CandidateRoiPath)) {
+                        throw "Manual suspicious candidate ROI not found: $($featurePaths.CandidateRoiPath)"
+                    }
+
+                    $csvRowPattern = "^$([regex]::Escape($caseId));$([regex]::Escape($side));suspicious;$label;$([regex]::Escape($featureName));$binWidth;$kernelRadius;"
+                    $contrastRowExists = (Test-Path $contrastCsvPath) -and (Select-String -Path $contrastCsvPath -Pattern $csvRowPattern -Quiet)
+
+                    if ((-not $overwrite) -and $contrastRowExists) {
+                        Write-Host "Contrast eval row already exists for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius), skipping CSV append."
+                        continue
+                    }
+
+                    $contrastOutput = python .\contrast_eval.py `
+                        --hu-image $featurePaths.HuImagePath `
+                        --feature-map $featurePaths.FeatureMapPath `
+                        --adrenal-mask $featurePaths.AdrenalMaskPath `
+                        --candidate-roi $featurePaths.CandidateRoiPath `
+                        --csv-output 2>&1
+
+                    $contrastOutput | ForEach-Object { Write-Host $_ }
+
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Contrast evaluation failed for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius)"
+                    }
+
+                    $metricsLine = $contrastOutput | Where-Object { $_ -and $_.ToString().Trim() } | Select-Object -Last 1
+                    $metricValues = $metricsLine.ToString().Split(",")
+                    if ($metricValues.Count -ne 24) {
+                        throw "Unexpected contrast_eval CSV row format for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius): $metricsLine"
+                    }
+
+                    $metricValues = $metricValues | ForEach-Object { $_ -replace "\.", "," }
+                    $csvRowValues = @($caseId, $side, $type, $label, $featureName, $binWidth, $kernelRadius) + $metricValues
+                    Add-Content -Path $contrastCsvPath -Value (($csvRowValues | ForEach-Object { $_.ToString() }) -join ";")
                 }
-
-                $csvRowPattern = "^$([regex]::Escape($caseId));$([regex]::Escape($side));suspicious;$label;$([regex]::Escape($featureName));$binWidth;$kernelRadius;"
-                $contrastRowExists = (Test-Path $contrastCsvPath) -and (Select-String -Path $contrastCsvPath -Pattern $csvRowPattern -Quiet)
-
-                if ((-not $overwrite) -and $contrastRowExists) {
-                    Write-Host "Contrast eval row already exists for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius), skipping CSV append."
-                    continue
-                }
-
-                $contrastOutput = python .\contrast_eval.py `
-                    --hu-image $featurePaths.HuImagePath `
-                    --feature-map $featurePaths.FeatureMapPath `
-                    --adrenal-mask $featurePaths.AdrenalMaskPath `
-                    --candidate-roi $featurePaths.CandidateRoiPath `
-                    --csv-output 2>&1
-
-                $contrastOutput | ForEach-Object { Write-Host $_ }
-
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Contrast evaluation failed for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius)"
-                }
-
-                $metricsLine = $contrastOutput | Where-Object { $_ -and $_.ToString().Trim() } | Select-Object -Last 1
-                $metricValues = $metricsLine.ToString().Split(",")
-                if ($metricValues.Count -ne 18) {
-                    throw "Unexpected contrast_eval CSV row format for case $caseId ($side, $featureName, bin=$binWidth, kernel=$kernelRadius): $metricsLine"
-                }
-
-                $metricValues = $metricValues | ForEach-Object { $_ -replace "\.", "," }
-                $csvRowValues = @($caseId, $side, $case.type, $label, $featureName, $binWidth, $kernelRadius) + $metricValues
-                Add-Content -Path $contrastCsvPath -Value (($csvRowValues | ForEach-Object { $_.ToString() }) -join ";")
             }
             $rmsPaths = $featurePathsByName["rootmeansquared"]
             $sumEntropyPaths = $featurePathsByName["sumentropy"]
@@ -207,11 +212,13 @@ foreach ($case in $cases) {
             $requiredPaths = @(
                 $rmsPaths.HuImagePath
                 $rmsPaths.AdrenalMaskPath
-                $rmsPaths.CandidateRoiPath
                 $rmsPaths.FeatureMapPath
                 $sumEntropyPaths.FeatureMapPath
                 $glrlmGlnuPaths.FeatureMapPath
             )
+            if ($type -eq "suspicious") {
+                $requiredPaths += $rmsPaths.CandidateRoiPath
+            }
             $missingPaths = $requiredPaths | Where-Object { -not (Test-Path $_) }
             if ($missingPaths.Count -gt 0) {
                 throw "Visualization input missing for case $caseId ($side, bin=$binWidth, kernel=$kernelRadius): $($missingPaths -join ', ')"
@@ -222,14 +229,26 @@ foreach ($case in $cases) {
                 continue
             }
 
-            python .\visual_eval.py `
-                --hu-image $rmsPaths.HuImagePath `
-                --adrenal-mask $rmsPaths.AdrenalMaskPath `
-                --candidate-roi $rmsPaths.CandidateRoiPath `
-                --rms-map $rmsPaths.FeatureMapPath `
-                --sumentropy-map $sumEntropyPaths.FeatureMapPath `
-                --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
-                --output $boardPath
+            if ($type -eq "control") {
+                python .\visual_eval.py `
+                    --hu-image $rmsPaths.HuImagePath `
+                    --adrenal-mask $rmsPaths.AdrenalMaskPath `
+                    --rms-map $rmsPaths.FeatureMapPath `
+                    --sumentropy-map $sumEntropyPaths.FeatureMapPath `
+                    --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
+                    --output $boardPath `
+                    --control
+            }
+            else {
+                python .\visual_eval.py `
+                    --hu-image $rmsPaths.HuImagePath `
+                    --adrenal-mask $rmsPaths.AdrenalMaskPath `
+                    --candidate-roi $rmsPaths.CandidateRoiPath `
+                    --rms-map $rmsPaths.FeatureMapPath `
+                    --sumentropy-map $sumEntropyPaths.FeatureMapPath `
+                    --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
+                    --output $boardPath
+            }
 
             if ($LASTEXITCODE -ne 0) {
                 throw "Visualization failed for case $caseId ($side, bin=$binWidth, kernel=$kernelRadius)"

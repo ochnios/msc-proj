@@ -218,11 +218,14 @@ def extract_masked_values(
     image: sitk.Image,
     fg_mask_arr: np.ndarray,
     bg_mask_arr: np.ndarray,
+    label: str,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Extract foreground and background voxel values from an image."""
+    """Extract finite foreground and background voxel values from an image."""
     image_arr = sitk.GetArrayFromImage(image).astype(np.float64)
     fg_values = image_arr[fg_mask_arr]
     bg_values = image_arr[bg_mask_arr]
+    if not np.isfinite(fg_values).all() or not np.isfinite(bg_values).all():
+        raise ValueError(f"{label} contains non-finite values inside the analysis masks.")
     return fg_values, bg_values
 
 
@@ -231,18 +234,22 @@ def compute_classic_cnr(
     bg_values: np.ndarray,
     label: str,
 ) -> dict:
-    """Compute classic CNR based on mean difference and background std."""
+    """Compute CNR from the mean difference and both ROI standard deviations."""
     mean_fg = float(np.mean(fg_values))
     mean_bg = float(np.mean(bg_values))
+    std_fg = float(np.std(fg_values, ddof=STD_DDOF))
     std_bg = float(np.std(bg_values, ddof=STD_DDOF))
-    if std_bg == 0.0:
-        raise ValueError(f"Background std is zero for {label}; classic CNR is undefined.")
+    denominator = float(np.hypot(std_fg, std_bg))
+    if denominator == 0.0:
+        raise ValueError(f"Foreground and background std are zero for {label}; CNR is undefined.")
 
-    cnr = abs(mean_fg - mean_bg) / std_bg
+    signed_mean_difference = mean_fg - mean_bg
+    cnr = abs(signed_mean_difference) / denominator
     return {
         "mean_fg": mean_fg,
         "mean_bg": mean_bg,
         "std_bg": std_bg,
+        "signed_mean_difference": signed_mean_difference,
         "cnr": float(cnr),
     }
 
@@ -252,19 +259,24 @@ def compute_robust_cnr(
     bg_values: np.ndarray,
     label: str,
 ) -> dict:
-    """Compute robust CNR based on median difference and background IQR."""
+    """Compute rCNR from the median difference and both ROI IQR-based scales."""
     median_fg = float(np.median(fg_values))
     median_bg = float(np.median(bg_values))
+    q1_fg, q3_fg = np.percentile(fg_values, [25.0, 75.0])
     q1_bg, q3_bg = np.percentile(bg_values, [25.0, 75.0])
+    iqr_fg = float(q3_fg - q1_fg)
     iqr_bg = float(q3_bg - q1_bg)
-    if iqr_bg == 0.0:
-        raise ValueError(f"Background IQR is zero for {label}; robust CNR is undefined.")
+    denominator = float(np.hypot(iqr_fg / 1.349, iqr_bg / 1.349))
+    if denominator == 0.0:
+        raise ValueError(f"Foreground and background IQR are zero for {label}; rCNR is undefined.")
 
-    rcnr = abs(median_fg - median_bg) / iqr_bg
+    signed_median_difference = median_fg - median_bg
+    rcnr = abs(signed_median_difference) / denominator
     return {
         "median_fg": median_fg,
         "median_bg": median_bg,
         "iqr_bg": iqr_bg,
+        "signed_median_difference": signed_median_difference,
         "rcnr": float(rcnr),
     }
 
@@ -274,7 +286,9 @@ def build_results_row(
     feature_classic: dict,
     hu_robust: dict,
     feature_robust: dict,
-) -> dict[str, float]:
+    foreground_voxels: int,
+    background_voxels: int,
+) -> dict[str, float | int]:
     """Build a flat result row for console output or CSV export."""
     delta_cnr = feature_classic["cnr"] - hu_classic["cnr"]
     delta_rcnr = feature_robust["rcnr"] - hu_robust["rcnr"]
@@ -284,30 +298,36 @@ def build_results_row(
         "mean_bg_hu": hu_classic["mean_bg"],
         "std_bg_hu": hu_classic["std_bg"],
         "cnr_hu": hu_classic["cnr"],
+        "signed_mean_difference_hu": hu_classic["signed_mean_difference"],
         "mean_fg_feature": feature_classic["mean_fg"],
         "mean_bg_feature": feature_classic["mean_bg"],
         "std_bg_feature": feature_classic["std_bg"],
         "cnr_feature": feature_classic["cnr"],
+        "signed_mean_difference_feature": feature_classic["signed_mean_difference"],
         "median_fg_hu": hu_robust["median_fg"],
         "median_bg_hu": hu_robust["median_bg"],
         "iqr_bg_hu": hu_robust["iqr_bg"],
         "rcnr_hu": hu_robust["rcnr"],
+        "signed_median_difference_hu": hu_robust["signed_median_difference"],
         "median_fg_feature": feature_robust["median_fg"],
         "median_bg_feature": feature_robust["median_bg"],
         "iqr_bg_feature": feature_robust["iqr_bg"],
         "rcnr_feature": feature_robust["rcnr"],
+        "signed_median_difference_feature": feature_robust["signed_median_difference"],
+        "foreground_voxels": foreground_voxels,
+        "background_voxels": background_voxels,
         "delta_cnr": float(delta_cnr),
         "delta_rcnr": float(delta_rcnr),
     }
 
 
-def print_results(results_row: dict[str, float]) -> None:
+def print_results(results_row: dict[str, float | int]) -> None:
     """Print computed metrics to stdout."""
     print("Results:")
     for key, value in results_row.items():
         print(f"{key}: {value}")
 
-def print_results_csv_row(results_row: dict[str, float]) -> None:
+def print_results_csv_row(results_row: dict[str, float | int]) -> None:
     """Print one comma-separated metrics row for pipeline consumption."""
     print(",".join(str(value) for value in results_row.values()))
 
@@ -391,11 +411,17 @@ def main() -> None:
     print("Foreground voxels:", int(fg_mask_arr.sum()))
     print("Background voxels:", int(bg_mask_arr.sum()))
 
-    fg_hu, bg_hu = extract_masked_values(hu_image, fg_mask_arr=fg_mask_arr, bg_mask_arr=bg_mask_arr)
+    fg_hu, bg_hu = extract_masked_values(
+        hu_image,
+        fg_mask_arr=fg_mask_arr,
+        bg_mask_arr=bg_mask_arr,
+        label="HU image",
+    )
     fg_feature, bg_feature = extract_masked_values(
         feature_image,
         fg_mask_arr=fg_mask_arr,
         bg_mask_arr=bg_mask_arr,
+        label="Feature map",
     )
 
     hu_classic = compute_classic_cnr(fg_hu, bg_hu, label="HU image")
@@ -407,6 +433,8 @@ def main() -> None:
         feature_classic=feature_classic,
         hu_robust=hu_robust,
         feature_robust=feature_robust,
+        foreground_voxels=int(fg_mask_arr.sum()),
+        background_voxels=int(bg_mask_arr.sum()),
     )
     print_results(results_row)
     if csv_output:

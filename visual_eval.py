@@ -10,7 +10,12 @@ from matplotlib.lines import Line2D
 import numpy as np
 import SimpleITK as sitk
 
-from contrast_eval import align_mask_to_reference_grid, reorient_mask_to_reference_axes
+from contrast_eval import (
+    align_mask_to_reference_grid,
+    reorient_mask_to_reference_axes,
+    validate_binary_mask,
+    validate_same_geometry,
+)
 
 
 HU_VMIN = -135
@@ -39,71 +44,73 @@ def read_image(path: Path, pixel_id: int) -> sitk.Image:
 def load_inputs(
     hu_path: Path,
     adrenal_mask_path: Path,
-    candidate_roi_path: Path,
+    candidate_roi_path: Path | None,
     rms_map_path: Path,
     sumentropy_map_path: Path,
     glrlm_glnu_map_path: Path,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, np.ndarray]]:
-    """Load inputs and require all arrays to have the same shape."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, np.ndarray]]:
+    """Load inputs and validate their geometries against the HU image."""
     input_paths = [
         hu_path,
         adrenal_mask_path,
-        candidate_roi_path,
         rms_map_path,
         sumentropy_map_path,
         glrlm_glnu_map_path,
     ]
+    if candidate_roi_path is not None:
+        input_paths.append(candidate_roi_path)
     validate_input_paths(input_paths)
 
     hu_image = read_image(hu_path, sitk.sitkFloat32)
     adrenal_mask_image = read_image(adrenal_mask_path, sitk.sitkUInt8)
-    candidate_roi_image = read_image(candidate_roi_path, sitk.sitkUInt8)
-    candidate_roi_image = reorient_mask_to_reference_axes(
-        mask=candidate_roi_image,
-        reference=hu_image,
-        label="candidate ROI",
-    )
-    candidate_roi_image = align_mask_to_reference_grid(
-        mask=candidate_roi_image,
-        reference=hu_image,
-        label="candidate ROI",
-    )
+    validate_same_geometry(hu_image, adrenal_mask_image, "adrenal mask")
+    candidate_roi_arr = None
+    if candidate_roi_path is not None:
+        candidate_roi_image = read_image(candidate_roi_path, sitk.sitkUInt8)
+        candidate_roi_image = reorient_mask_to_reference_axes(
+            mask=candidate_roi_image,
+            reference=hu_image,
+            label="candidate ROI",
+        )
+        candidate_roi_image = align_mask_to_reference_grid(
+            mask=candidate_roi_image,
+            reference=hu_image,
+            label="candidate ROI",
+        )
+        candidate_roi_arr = sitk.GetArrayFromImage(candidate_roi_image)
+
+    feature_images = {
+        "RMS": read_image(rms_map_path, sitk.sitkFloat32),
+        "GLCM Sum Entropy": read_image(sumentropy_map_path, sitk.sitkFloat32),
+        "GLRLM GLN": read_image(glrlm_glnu_map_path, sitk.sitkFloat32),
+    }
+    for label, feature_image in feature_images.items():
+        validate_same_geometry(hu_image, feature_image, label)
+
     hu_arr = sitk.GetArrayFromImage(hu_image)
     adrenal_mask_arr = sitk.GetArrayFromImage(adrenal_mask_image)
-    candidate_roi_arr = sitk.GetArrayFromImage(candidate_roi_image)
     feature_maps = {
-        "RMS": sitk.GetArrayFromImage(read_image(rms_map_path, sitk.sitkFloat32)),
-        "GLCM Sum Entropy": sitk.GetArrayFromImage(
-            read_image(sumentropy_map_path, sitk.sitkFloat32)
-        ),
-        "GLRLM GLN": sitk.GetArrayFromImage(
-            read_image(glrlm_glnu_map_path, sitk.sitkFloat32)
-        ),
+        label: sitk.GetArrayFromImage(feature_image)
+        for label, feature_image in feature_images.items()
     }
-
-    expected_shape = hu_arr.shape
-    for label, arr in {
-        "adrenal mask": adrenal_mask_arr,
-        "candidate ROI": candidate_roi_arr,
-        **feature_maps,
-    }.items():
-        if arr.shape != expected_shape:
-            raise ValueError(
-                f"Shape mismatch for {label}: expected {expected_shape}, got {arr.shape}"
-            )
+    validate_binary_mask(adrenal_mask_arr, "Adrenal mask")
+    if candidate_roi_arr is not None:
+        validate_binary_mask(candidate_roi_arr, "Candidate ROI")
 
     return (
         hu_arr,
         adrenal_mask_arr.astype(bool),
-        candidate_roi_arr.astype(bool),
+        None if candidate_roi_arr is None else candidate_roi_arr.astype(bool),
         feature_maps,
     )
 
 
-def validate_masks(adrenal_mask_arr: np.ndarray, candidate_roi_arr: np.ndarray) -> None:
+def validate_masks(adrenal_mask_arr: np.ndarray, candidate_roi_arr: np.ndarray | None) -> None:
     """Validate the required relation between the adrenal and candidate masks."""
     if not np.any(adrenal_mask_arr):
         raise ValueError("Adrenal mask cannot be empty.")
+    if candidate_roi_arr is None:
+        return
     if not np.any(candidate_roi_arr):
         raise ValueError("Candidate ROI cannot be empty.")
     if np.any(candidate_roi_arr & ~adrenal_mask_arr):
@@ -118,6 +125,16 @@ def select_candidate_slice(candidate_roi_arr: np.ndarray) -> int:
     tied_slices = candidate_slices[candidate_counts[candidate_slices] == max_count]
     candidate_range_center = (candidate_slices[0] + candidate_slices[-1]) / 2.0
     return int(min(tied_slices, key=lambda z: (abs(z - candidate_range_center), z)))
+
+
+def select_control_slice(adrenal_mask_arr: np.ndarray) -> int:
+    """Select the largest adrenal-mask slice, resolving ties near mask center."""
+    adrenal_counts = adrenal_mask_arr.sum(axis=(1, 2))
+    adrenal_slices = np.flatnonzero(adrenal_counts)
+    max_count = adrenal_counts[adrenal_slices].max()
+    tied_slices = adrenal_slices[adrenal_counts[adrenal_slices] == max_count]
+    adrenal_range_center = (adrenal_slices[0] + adrenal_slices[-1]) / 2.0
+    return int(min(tied_slices, key=lambda z: (abs(z - adrenal_range_center), z)))
 
 
 def compute_crop_slices(
@@ -179,20 +196,28 @@ def draw_candidate_contour(axis: plt.Axes, candidate_roi_crop: np.ndarray) -> No
 def render_board(
     hu_arr: np.ndarray,
     adrenal_mask_arr: np.ndarray,
-    candidate_roi_arr: np.ndarray,
+    candidate_roi_arr: np.ndarray | None,
     feature_maps: dict[str, np.ndarray],
     output_path: Path,
     show: bool,
+    control: bool,
 ) -> None:
     """Render and save the four-panel visualization board."""
-    slice_z = select_candidate_slice(candidate_roi_arr)
+    if control:
+        slice_z = select_control_slice(adrenal_mask_arr)
+    else:
+        if candidate_roi_arr is None:
+            raise ValueError("Candidate ROI is required for a suspicious-case visualization.")
+        slice_z = select_candidate_slice(candidate_roi_arr)
     crop_y, crop_x = compute_crop_slices(adrenal_mask_arr[slice_z])
     print("Selected axial slice z:", slice_z)
     print("Crop y/x:", (crop_y.start, crop_y.stop), (crop_x.start, crop_x.stop))
 
     hu_crop = hu_arr[slice_z, crop_y, crop_x]
     adrenal_crop = adrenal_mask_arr[slice_z, crop_y, crop_x]
-    candidate_crop = candidate_roi_arr[slice_z, crop_y, crop_x]
+    candidate_crop = (
+        None if candidate_roi_arr is None else candidate_roi_arr[slice_z, crop_y, crop_x]
+    )
 
     figure = plt.figure(figsize=(16, 4.5), constrained_layout=True)
     grid = GridSpec(1, 6, figure=figure, width_ratios=[1, 0.04, 1, 1, 1, 0.04])
@@ -213,7 +238,8 @@ def render_board(
         interpolation="nearest",
     )
     axes[0].set_title("TK (HU)")
-    draw_candidate_contour(axes[0], candidate_crop)
+    if candidate_crop is not None:
+        draw_candidate_contour(axes[0], candidate_crop)
     hu_colorbar = figure.colorbar(hu_image, cax=hu_colorbar_axis)
     hu_colorbar.set_label("Wartość HU")
 
@@ -234,7 +260,8 @@ def render_board(
             interpolation="nearest",
         )
         axis.set_title(label)
-        draw_candidate_contour(axis, candidate_crop)
+        if candidate_crop is not None:
+            draw_candidate_contour(axis, candidate_crop)
     if feature_image is None:
         raise RuntimeError("No feature maps were provided.")
     feature_colorbar = figure.colorbar(feature_image, cax=feature_colorbar_axis)
@@ -244,19 +271,20 @@ def render_board(
         axis.set_axis_off()
         axis.set_aspect("equal")
 
-    figure.legend(
-        handles=[
-            Line2D(
-                [0],
-                [0],
-                color="cyan",
-                linewidth=1.0,
-                label="Ręcznie wyznaczony ROI",
-            )
-        ],
-        loc="lower center",
-        ncol=1,
-    )
+    if candidate_crop is not None:
+        figure.legend(
+            handles=[
+                Line2D(
+                    [0],
+                    [1],
+                    color="cyan",
+                    linewidth=1.0,
+                    label="Ręcznie wyznaczony ROI",
+                )
+            ],
+            loc="lower center",
+            ncol=1,
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, dpi=300, bbox_inches="tight")
     print("Saved board:", output_path.resolve())
@@ -275,8 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build and return the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Generate a four-panel axial visualization board for a suspicious "
-            "adrenal candidate ROI."
+            "Generate a four-panel axial visualization board for a suspicious or "
+            "control adrenal case."
         )
     )
     parser.add_argument("--hu-image", type=Path, required=True, help="Path to the CT HU image.")
@@ -284,7 +312,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--adrenal-mask", type=Path, required=True, help="Path to the binary adrenal mask."
     )
     parser.add_argument(
-        "--candidate-roi", type=Path, required=True, help="Path to the binary candidate ROI mask."
+        "--candidate-roi", type=Path, help="Path to the binary candidate ROI mask."
+    )
+    parser.add_argument(
+        "--control",
+        action="store_true",
+        help="Render a control case without a candidate ROI.",
     )
     parser.add_argument("--rms-map", type=Path, required=True, help="Path to the raw RMS map.")
     parser.add_argument(
@@ -324,10 +357,15 @@ def main() -> None:
     if args.output.suffix.lower() not in OUTPUT_SUFFIXES:
         allowed = ", ".join(sorted(OUTPUT_SUFFIXES))
         raise ValueError(f"--output must use one of: {allowed}")
+    if args.control and args.candidate_roi is not None:
+        raise ValueError("--control cannot be combined with --candidate-roi.")
+    if not args.control and args.candidate_roi is None:
+        raise ValueError("--candidate-roi is required unless --control is specified.")
 
     print("HU image:", args.hu_image.resolve())
     print("Adrenal mask:", args.adrenal_mask.resolve())
-    print("Candidate ROI:", args.candidate_roi.resolve())
+    if args.candidate_roi is not None:
+        print("Candidate ROI:", args.candidate_roi.resolve())
     print("RMS map:", args.rms_map.resolve())
     print("GLCM Sum Entropy map:", args.sumentropy_map.resolve())
     print("GLRLM GLN map:", args.glrlm_glnu_map.resolve())
@@ -349,6 +387,7 @@ def main() -> None:
         feature_maps=feature_maps,
         output_path=args.output,
         show=bool(args.show),
+        control=bool(args.control),
     )
 
 
