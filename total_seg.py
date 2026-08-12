@@ -50,23 +50,27 @@ def dicom_series_to_nifti(dicom_dir: Path, out_nifti: Path) -> Path:
     if not dicom_dir.is_dir():
         raise NotADirectoryError(f"DICOM path is not a directory: {dicom_dir}")
 
-    import itk
+    import SimpleITK as sitk
 
     out_nifti.parent.mkdir(parents=True, exist_ok=True)
-    name_gen = itk.GDCMSeriesFileNames.New()
-    name_gen.SetUseSeriesDetails(True)
-    name_gen.SetDirectory(str(dicom_dir))
-
-    series_uids = list(name_gen.GetSeriesUIDs())
+    series_uids = list(
+        sitk.ImageSeriesReader.GetGDCMSeriesIDs(str(dicom_dir), useSeriesDetails=True)
+        or []
+    )
     if not series_uids:
         raise FileNotFoundError(f"No DICOM series found in {dicom_dir}")
 
-    dicom_files = list(name_gen.GetFileNames(series_uids[0]))
+    dicom_files = list(
+        sitk.ImageSeriesReader.GetGDCMSeriesFileNames(
+            str(dicom_dir), series_uids[0], useSeriesDetails=True
+        )
+    )
     if not dicom_files:
         raise FileNotFoundError(f"No files for series {series_uids[0]} in {dicom_dir}")
 
-    itk_img = itk.imread(dicom_files)
-    itk.imwrite(itk_img, str(out_nifti))
+    reader = sitk.ImageSeriesReader()
+    reader.SetFileNames(dicom_files)
+    sitk.WriteImage(reader.Execute(), str(out_nifti))
     return out_nifti
 
 
@@ -115,7 +119,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--ml",
-        "--no-ml",
         action=argparse.BooleanOptionalAction,
         default=DEFAULT_USE_ML,
         help="Save results in multilabel file or not.",

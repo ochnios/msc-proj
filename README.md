@@ -9,29 +9,29 @@ This repository contains the experiment pipeline for a master's thesis project o
 
 Because of library compatibility, the pipeline is intended to run in **two separate Python environments**:
 
-* **Total volume segmentation (`total_seg.py`)**
-  * **Python**: **3.12** (as tested)
-  * **Requirements file**: `requirements-total-seg.txt`
+* **Total volume segmentation and contrast evaluation (`total_seg.py`, `contrast_eval.py`)**
+  * **Python**: **3.14** (as tested)
+  * **Requirements file**: `requirements.txt`
   * Install with, for example:
 
     ```bash
-    python -m venv .venv312
-    .venv312\Scripts\activate  # Windows PowerShell / CMD
-    pip install -r requirements-total-seg.txt
+    python -m venv .venv
+    .venv\Scripts\activate  # Windows PowerShell / CMD
+    pip install -r requirements.txt
     ```
 
-* **Segmentation enhancement maps (`seg_enhance.py`)**
+* **Segmentation enhancement maps (`seg_enhance.py`, PyRadiomics)**
   * **Python**: **3.9** (required for `pyradiomics`)
-  * **Requirements file**: `requirements-seg-enhance.txt`
+  * **Requirements file**: `requirements-pyradiomics.txt`
   * Install with, for example:
 
     ```bash
-    python -m venv .venv39
-    .venv39\Scripts\activate  # Windows PowerShell / CMD
-    pip install -r requirements-seg-enhance.txt
+    python -m venv .venv-pyradiomics
+    .venv-pyradiomics\Scripts\activate  # Windows PowerShell / CMD
+    pip install -r requirements-pyradiomics.txt
     ```
 
-You can then follow a workflow similar to `process.ps1`: first activate the **Python 3.12** environment and run `total_seg.py`, then activate the **Python 3.9** environment and run `seg_enhance.py` on the generated segmentation.
+The `pipeline.ps1` workflow activates the **Python 3.14** environment from `.venv` for `total_seg.py`, the **Python 3.9** environment from `.venv-pyradiomics` for `seg_enhance.py`, and returns to `.venv` for `contrast_eval.py`.
 
 ## Pipeline steps
 
@@ -106,14 +106,13 @@ python total_seg.py \
 
 ### 2. Segmentation enhancement maps – `seg_enhance.py`
 
-**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI with an optional physical margin around the ROI. The script uses **PyRadiomics** voxel-based features plus an intensity map and outputs normalized feature maps by default (with optional raw maps).
+**Purpose**: compute enhancement / texture feature maps inside a segmentation-defined ROI. The script uses **PyRadiomics** voxel-based features plus an intensity map and outputs normalized feature maps by default (with optional raw maps).
 
 **Key defaults:**
 
 * Default label IDs (TotalSegmentator adrenal glands): `[8, 9]`
 * Default output root: `outputs`
-* Default margin: `5.0` mm
-* Default crop padding: `3` voxels around the dilated ROI
+* Default crop padding: `3` voxels around the ROI
 * Normalization percentiles inside the ROI: `0.5`–`99.5`
 * Default feature set:
   * `intensity`
@@ -146,11 +145,6 @@ python total_seg.py \
   * Integer label IDs in the segmentation volume to define the ROI (e.g. TotalSegmentator labels for adrenal glands).
   * **Default**: `[8, 9]`.
 
-* **`--margin-mm FLOAT`** (optional):
-  * Physical dilation margin (in millimetres) applied to the ROI mask.
-  * **Default**: `5.0`.
-  * `0` means use only the exact ROI with no dilation.
-
 * **`--features NAME [NAME ...]`** (optional):
   * List of feature maps to compute. Allowed values (case-insensitive):
     * `intensity`
@@ -182,18 +176,17 @@ python total_seg.py \
 For each selected feature and label set, the script saves:
 
 * **Feature maps**:
-  * `<case_id>[-margin-Xmm]_<labels>_<feature>_norm01.nii.gz` – values normalized to \[0, 1] based on percentiles inside the ROI.
-  * `<case_id>[-margin-Xmm]_<labels>_<feature>_raw.nii.gz` – raw feature values, masked to the analysis region (**saved only with `--raw`**).
+  * `<case_id>_<labels>_<feature>_norm01.nii.gz` – values normalized to \[0, 1] based on percentiles inside the ROI.
+  * `<case_id>_<labels>_<feature>_raw.nii.gz` – raw feature values, masked to the analysis region (**saved only with `--raw`**).
 
 * **Masks**:
-  * `<case_id>[-margin-Xmm]_<labels>_roi_mask.nii.gz` – mask of the original ROI.
-  * `<case_id>[-margin-Xmm]_<labels>_analysis_mask.nii.gz` – dilated analysis mask.
+  * `<case_id>_<labels>_roi_mask.nii.gz` – mask of the original ROI.
 
 All paths are written into the chosen `--output-dir`.
 
 **Example usages:**
 
-Compute all default features for adrenal labels `[8, 9]` with 5 mm margin (normalized maps only):
+Compute all default features for adrenal labels `[8, 9]` (normalized maps only):
 
 ```bash
 python seg_enhance.py \
@@ -210,14 +203,13 @@ python seg_enhance.py \
   --raw
 ```
 
-Restrict to `intensity` and `sumentropy` only, with a 3 mm margin and custom output directory:
+Restrict to `intensity` and `sumentropy` only with a custom output directory:
 
 ```bash
 python seg_enhance.py \
   --image outputs/AC4244c66/AC4244c66.nii.gz \
   --segmentation outputs/AC4244c66/AC4244c66.nii.gz \
   --features intensity sumentropy \
-  --margin-mm 3.0 \
   --output-dir outputs/AC4244c66_enhanced
 ```
 
@@ -232,3 +224,35 @@ python seg_enhance.py \
   --kernel-radius 3 \
   --voxel-batch 4000
 ```
+
+### 3. Visualization board – `visual_eval.py`
+
+**Purpose:** save a standardized four-panel axial board for one suspicious
+adrenal case: HU, RMS, GLCM Sum Entropy, and GLRLM Gray Level
+Non-Uniformity. It uses the raw feature maps generated with `--raw`.
+The HU panel has a fixed HU scale, and the three feature panels share one
+0–1 colorbar after their independent P1–P99 normalization.
+
+**Required inputs:**
+
+* `--hu-image` – CT image in HU.
+* `--adrenal-mask` – binary mask of the analysed adrenal gland.
+* `--candidate-roi` – binary suspicious candidate ROI mask.
+* `--rms-map`, `--sumentropy-map`, `--glrlm-glnu-map` – raw radiomic maps.
+* `--output` – output path ending in `.png` or `.pdf`.
+
+All NIfTI arrays must have identical dimensions. The script runs in the
+default Python 3.14 environment and requires Matplotlib.
+
+```powershell
+python visual_eval.py `
+  --hu-image <hu_image.nii.gz> `
+  --adrenal-mask <adrenal_mask.nii.gz> `
+  --candidate-roi <candidate_roi.nii.gz> `
+  --rms-map <rms_raw_map.nii.gz> `
+  --sumentropy-map <sumentropy_raw_map.nii.gz> `
+  --glrlm-glnu-map <glrlm_glnu_raw_map.nii.gz> `
+  --output <visualization_board.png>
+```
+
+Use `--show` to open the figure interactively after it is saved.
