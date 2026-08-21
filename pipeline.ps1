@@ -2,31 +2,39 @@ $binWidths = @(25)
 $kernelRadii = @(2)
 $featureNames = @("rootmeansquared", "sumentropy", "glrlm_glnu")
 $device = "cpu"
-$overwrite = $false
-$contrastCsvPath = ".\outputs\contrast_eval_results.csv"
+$overwrite = $true
+$inputPath = ".\data"
+$outputPath = ".\outputs"
+$manualInputDir = "$inputPath\manual"
+$contrastCsvPath = "$outputPath\contrast_eval_results.csv"
 $contrastCsvHeader = "caseId;side;type;label;feature;binWidth;kernelRadius;mean_fg_hu;mean_bg_hu;std_bg_hu;cnr_hu;signed_mean_difference_hu;mean_fg_feature;mean_bg_feature;std_bg_feature;cnr_feature;signed_mean_difference_feature;median_fg_hu;median_bg_hu;iqr_bg_hu;rcnr_hu;signed_median_difference_hu;median_fg_feature;median_bg_feature;iqr_bg_feature;rcnr_feature;signed_median_difference_feature;foreground_voxels;background_voxels;delta_cnr;delta_rcnr"
-$manualOutputsDir = ".\outputs\manual"
 
 # category: left/right, type: suspicious/control
 $cases = @(
-    [pscustomobject]@{ caseId = "AC423ed22"; category = "right"; type = "suspicious" }
-    [pscustomobject]@{ caseId = "AC423fc4b"; category = "left"; type = "suspicious" }    
-    [pscustomobject]@{ caseId = "AC4244c66"; category = "left"; type = "suspicious" }
-    [pscustomobject]@{ caseId = "AC42436d5"; category = "left"; type = "suspicious" }
-    [pscustomobject]@{ caseId = "AC424012c"; category = "left"; type = "suspicious" }    
-    [pscustomobject]@{ caseId = "AC4243363"; category = "left"; type = "suspicious" }
-    [pscustomobject]@{ caseId = "AC4245546"; category = "right"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_0290"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_0323"; category = "right"; type = "suspicious" }    
+    [pscustomobject]@{ caseId = "amos_5113"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_5569"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_5808"; category = "left"; type = "suspicious" }    
+    [pscustomobject]@{ caseId = "amos_5854"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_6146"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_6188"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "amos_6407"; category = "left"; type = "suspicious" }
     ## within-subjects analysis
-    #[pscustomobject]@{ caseId = "AC423ed22"; category = "left"; type = "control" } - segmentation fails
-    [pscustomobject]@{ caseId = "AC423fc4b"; category = "right"; type = "control" }
-    [pscustomobject]@{ caseId = "AC4244c66"; category = "right"; type = "control" }
-    [pscustomobject]@{ caseId = "AC42436d5"; category = "right"; type = "control" }
-    [pscustomobject]@{ caseId = "AC424012c"; category = "right"; type = "control" }
-    [pscustomobject]@{ caseId = "AC4243363"; category = "right"; type = "control" }
-    [pscustomobject]@{ caseId = "AC4245546"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_0290"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_0323"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_5113"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_5569"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_5808"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_5854"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6146"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6188"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6407"; category = "right"; type = "control" }
     ## external analysis
-    [pscustomobject]@{ caseId = "AC4244c73"; category = "left"; type = "control" }
-    [pscustomobject]@{ caseId = "AC4244c73"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6747"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6747"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6781"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "amos_6781"; category = "right"; type = "control" }
 )
 
 function Get-FeaturePaths {
@@ -39,7 +47,7 @@ function Get-FeaturePaths {
         [int]$KernelRadius
     )
 
-    $outputDir = ".\outputs\$CaseId\$Side"
+    $outputDir = "$outputPath\$CaseId\$Side"
     $featureSuffix = "_bin${BinWidth}_kernel${KernelRadius}"
 
     [pscustomobject]@{
@@ -48,7 +56,7 @@ function Get-FeaturePaths {
         FeatureMapPath = "$outputDir\$CaseId" + "_${Label}_${FeatureName}${featureSuffix}_raw.nii.gz"
         NormalizedFeatureMapPath = "$outputDir\$CaseId" + "_${Label}_${FeatureName}${featureSuffix}_norm01.nii.gz"
         AdrenalMaskPath = "$outputDir\$CaseId" + "_${Label}_roi_mask.nii.gz"
-        CandidateRoiPath = "$manualOutputsDir\$CaseId" + "_${Label}_seg_suspicious_candidate.nii.gz"
+        CandidateRoiPath = "$manualInputDir\$CaseId" + "_${Label}_seg_suspicious_candidate.nii.gz"
     }
 }
 
@@ -57,7 +65,7 @@ function Get-FeaturePaths {
 
 $caseIds = $cases | Select-Object -ExpandProperty caseId -Unique
 foreach ($caseId in $caseIds) {
-    $segDir = ".\outputs\$caseId"
+    $segDir = "$outputPath\$caseId"
     $segPath = "$segDir\$caseId-seg.nii.gz"
 
     if ((-not $overwrite) -and (Test-Path $segPath)) {
@@ -66,7 +74,7 @@ foreach ($caseId in $caseIds) {
     }
 
     python total_seg.py `
-        --image ".\data\$caseId.nii.gz" `
+        --image "$inputPath\$caseId.nii.gz" `
         --output-dir $segDir `
         --task total `
         --roi-subset adrenal_gland_right adrenal_gland_left `
@@ -100,8 +108,8 @@ foreach ($case in $cases) {
     $side = $case.category
     $type = $case.type
     $label = if ($side -eq "right") { 8 } else { 9 }
-    $segPath = ".\outputs\$caseId\$caseId-seg.nii.gz"
-    $outputDir = ".\outputs\$caseId\$side"
+    $segPath = "$outputPath\$caseId\$caseId-seg.nii.gz"
+    $outputDir = "$outputPath\$caseId\$side"
 
     foreach ($binWidth in $binWidths) {
         foreach ($kernelRadius in $kernelRadii) {
@@ -124,7 +132,7 @@ foreach ($case in $cases) {
                 $missingFeatureOutputs = $expectedFeatureOutputs | Where-Object { -not (Test-Path $_) }
                 if ($overwrite -or $missingFeatureOutputs.Count -gt 0) {
                     python seg_enhance.py `
-                        --image ".\data\$caseId.nii.gz" `
+                        --image "$inputPath\$caseId.nii.gz" `
                         --segmentation $segPath `
                         --output-dir $outputDir `
                         --labels $label `
@@ -144,6 +152,8 @@ foreach ($case in $cases) {
         }
     }
 }
+
+Exit
 
 # Stage 3: contrast evaluation and visualization (under Python 3.14).
 & .venv/Scripts/Activate.ps1
@@ -207,7 +217,7 @@ foreach ($case in $cases) {
             $rmsPaths = $featurePathsByName["rootmeansquared"]
             $sumEntropyPaths = $featurePathsByName["sumentropy"]
             $glrlmGlnuPaths = $featurePathsByName["glrlm_glnu"]
-            $boardPath = ".\outputs\visual_eval\$type\$caseId" + "_${side}_visual_eval_bin${binWidth}_kernel${kernelRadius}.pdf"
+            $boardPath = "$outputPath\visual_eval\$type\$caseId" + "_${side}_visual_eval_bin${binWidth}_kernel${kernelRadius}.pdf"
 
             $requiredPaths = @(
                 $rmsPaths.HuImagePath
