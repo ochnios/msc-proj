@@ -21,6 +21,7 @@ from contrast_eval import (
 HU_VMIN = -135
 HU_VMAX = 215
 CROP_PAD_VOXELS = 3
+SCALE_BAR_LENGTHS_MM = (10.0, 5.0, 2.0)
 OUTPUT_SUFFIXES = {".png", ".pdf"}
 
 
@@ -48,7 +49,7 @@ def load_inputs(
     rms_map_path: Path,
     sumentropy_map_path: Path,
     glrlm_glnu_map_path: Path,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, np.ndarray], tuple[float, float, float]]:
     """Load inputs and validate their geometries against the HU image."""
     input_paths = [
         hu_path,
@@ -102,6 +103,7 @@ def load_inputs(
         adrenal_mask_arr.astype(bool),
         None if candidate_roi_arr is None else candidate_roi_arr.astype(bool),
         feature_maps,
+        hu_image.GetSpacing(),
     )
 
 
@@ -188,6 +190,66 @@ def draw_candidate_contour(axis: plt.Axes, candidate_roi_crop: np.ndarray) -> No
     )
 
 
+def choose_scale_bar_length_mm(width_px: int, spacing_x_mm: float) -> float:
+    """Pick a round scale-bar length that fits in the crop."""
+    max_length_mm = 0.4 * float(width_px) * spacing_x_mm
+    for length_mm in SCALE_BAR_LENGTHS_MM:
+        if length_mm <= max_length_mm:
+            return length_mm
+    return SCALE_BAR_LENGTHS_MM[-1]
+
+
+def draw_scale_bar(axis: plt.Axes, spacing_x_mm: float, crop_shape: tuple[int, int]) -> None:
+    """Draw a millimetre scale bar in the lower-left of an axial panel.
+
+    The labelled length is the full bar. Short intermediate ticks indicate
+    1 mm divisions while the taller end-caps define the labelled extent.
+    """
+    if not np.isfinite(spacing_x_mm) or spacing_x_mm <= 0.0:
+        raise ValueError(f"Invalid in-plane spacing for scale bar: {spacing_x_mm}")
+
+    height, width = crop_shape
+    length_mm = choose_scale_bar_length_mm(width, spacing_x_mm)
+    length_px = length_mm / spacing_x_mm
+    n_segments = max(int(round(length_mm)), 1)
+    cap_height = min(0.8, 0.05 * float(height))
+    minor_tick_height = 0.25 * cap_height
+    x0 = 1.0
+    x1 = x0 + length_px
+    y0 = float(height) - 0.65
+
+    segments: list[list[tuple[float, float]]] = [
+        [(x0, y0), (x1, y0)],
+        [(x0, y0), (x0, y0 - cap_height)],
+        [(x1, y0), (x1, y0 - cap_height)],
+    ]
+    if n_segments > 1:
+        for tick_index in range(1, n_segments):
+            x_tick = x0 + (tick_index / n_segments) * length_px
+            segments.append([(x_tick, y0), (x_tick, y0 - minor_tick_height)])
+
+    axis.add_collection(
+        LineCollection(
+            segments,
+            colors="black",
+            linewidths=0.7,
+            antialiaseds=True,
+            zorder=5,
+        )
+    )
+    axis.text(
+        0.5 * (x0 + x1),
+        y0 - cap_height - 0.2,
+        f"{length_mm:g} mm",
+        ha="center",
+        va="bottom",
+        color="black",
+        fontsize=7,
+        zorder=5,
+        clip_on=False,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
@@ -198,9 +260,12 @@ def render_board(
     adrenal_mask_arr: np.ndarray,
     candidate_roi_arr: np.ndarray | None,
     feature_maps: dict[str, np.ndarray],
+    spacing_xyz: tuple[float, float, float],
     output_path: Path,
     show: bool,
     control: bool,
+    hu_vmin: float = HU_VMIN,
+    hu_vmax: float = HU_VMAX,
 ) -> None:
     """Render and save the four-panel visualization board."""
     if control:
@@ -212,6 +277,7 @@ def render_board(
     crop_y, crop_x = compute_crop_slices(adrenal_mask_arr[slice_z])
     print("Selected axial slice z:", slice_z)
     print("Crop y/x:", (crop_y.start, crop_y.stop), (crop_x.start, crop_x.stop))
+    print("In-plane spacing x (mm):", spacing_xyz[0])
 
     hu_crop = hu_arr[slice_z, crop_y, crop_x]
     adrenal_crop = adrenal_mask_arr[slice_z, crop_y, crop_x]
@@ -230,16 +296,18 @@ def render_board(
     hu_colorbar_axis = figure.add_subplot(grid[0, 1])
     feature_colorbar_axis = figure.add_subplot(grid[0, 5])
 
+    hu_masked = np.ma.masked_where(~adrenal_crop | ~np.isfinite(hu_crop), hu_crop)
     hu_image = axes[0].imshow(
-        hu_crop,
+        hu_masked,
         cmap="gray",
-        vmin=HU_VMIN,
-        vmax=HU_VMAX,
+        vmin=hu_vmin,
+        vmax=hu_vmax,
         interpolation="nearest",
     )
     axes[0].set_title("TK (HU)")
     if candidate_crop is not None:
         draw_candidate_contour(axes[0], candidate_crop)
+    draw_scale_bar(axes[0], spacing_xyz[0], hu_crop.shape)
     hu_colorbar = figure.colorbar(hu_image, cax=hu_colorbar_axis)
     hu_colorbar.set_label("Wartość HU")
 
@@ -270,6 +338,7 @@ def render_board(
     for axis in axes:
         axis.set_axis_off()
         axis.set_aspect("equal")
+        axis.set_facecolor("white")
 
     if candidate_crop is not None:
         figure.legend(
@@ -339,6 +408,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output board path (.png or .pdf).",
     )
     parser.add_argument(
+        "--hu-vmin",
+        type=float,
+        default=HU_VMIN,
+        help="Lower bound of the HU display window.",
+    )
+    parser.add_argument(
+        "--hu-vmax",
+        type=float,
+        default=HU_VMAX,
+        help="Upper bound of the HU display window.",
+    )
+    parser.add_argument(
         "--show",
         action="store_true",
         help="Also display the board interactively after saving it.",
@@ -361,6 +442,8 @@ def main() -> None:
         raise ValueError("--control cannot be combined with --candidate-roi.")
     if not args.control and args.candidate_roi is None:
         raise ValueError("--candidate-roi is required unless --control is specified.")
+    if args.hu_vmin >= args.hu_vmax:
+        raise ValueError("--hu-vmin must be less than --hu-vmax.")
 
     print("HU image:", args.hu_image.resolve())
     print("Adrenal mask:", args.adrenal_mask.resolve())
@@ -369,9 +452,10 @@ def main() -> None:
     print("RMS map:", args.rms_map.resolve())
     print("GLCM Sum Entropy map:", args.sumentropy_map.resolve())
     print("GLRLM GLN map:", args.glrlm_glnu_map.resolve())
+    print("HU window:", args.hu_vmin, args.hu_vmax)
     print("Output:", args.output.resolve())
 
-    hu_arr, adrenal_mask_arr, candidate_roi_arr, feature_maps = load_inputs(
+    hu_arr, adrenal_mask_arr, candidate_roi_arr, feature_maps, spacing_xyz = load_inputs(
         hu_path=args.hu_image,
         adrenal_mask_path=args.adrenal_mask,
         candidate_roi_path=args.candidate_roi,
@@ -385,9 +469,12 @@ def main() -> None:
         adrenal_mask_arr=adrenal_mask_arr,
         candidate_roi_arr=candidate_roi_arr,
         feature_maps=feature_maps,
+        spacing_xyz=spacing_xyz,
         output_path=args.output,
         show=bool(args.show),
         control=bool(args.control),
+        hu_vmin=float(args.hu_vmin),
+        hu_vmax=float(args.hu_vmax),
     )
 
 

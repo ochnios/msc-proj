@@ -1,4 +1,4 @@
-"""Local contrast evaluation inside adrenal ROI."""
+"""Slice-weighted local contrast evaluation inside adrenal ROI."""
 
 import argparse
 from pathlib import Path
@@ -8,6 +8,7 @@ import SimpleITK as sitk
 
 
 STD_DDOF = 0  # Population std for ROI summary; switch to 1 if sample std is preferred.
+MIN_SLICE_VOXELS = 2
 
 
 # ---------------------------------------------------------------------------
@@ -214,26 +215,11 @@ def build_fg_bg_masks(
     return candidate_roi_arr, background_mask_arr
 
 
-def extract_masked_values(
-    image: sitk.Image,
-    fg_mask_arr: np.ndarray,
-    bg_mask_arr: np.ndarray,
-    label: str,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Extract finite foreground and background voxel values from an image."""
-    image_arr = sitk.GetArrayFromImage(image).astype(np.float64)
-    fg_values = image_arr[fg_mask_arr]
-    bg_values = image_arr[bg_mask_arr]
-    if not np.isfinite(fg_values).all() or not np.isfinite(bg_values).all():
-        raise ValueError(f"{label} contains non-finite values inside the analysis masks.")
-    return fg_values, bg_values
-
-
 def compute_classic_cnr(
     fg_values: np.ndarray,
     bg_values: np.ndarray,
     label: str,
-) -> dict:
+) -> float:
     """Compute CNR from the mean difference and both ROI standard deviations."""
     mean_fg = float(np.mean(fg_values))
     mean_bg = float(np.mean(bg_values))
@@ -242,23 +228,14 @@ def compute_classic_cnr(
     denominator = float(np.hypot(std_fg, std_bg))
     if denominator == 0.0:
         raise ValueError(f"Foreground and background std are zero for {label}; CNR is undefined.")
-
-    signed_mean_difference = mean_fg - mean_bg
-    cnr = abs(signed_mean_difference) / denominator
-    return {
-        "mean_fg": mean_fg,
-        "mean_bg": mean_bg,
-        "std_bg": std_bg,
-        "signed_mean_difference": signed_mean_difference,
-        "cnr": float(cnr),
-    }
+    return abs(mean_fg - mean_bg) / denominator
 
 
 def compute_robust_cnr(
     fg_values: np.ndarray,
     bg_values: np.ndarray,
     label: str,
-) -> dict:
+) -> float:
     """Compute rCNR from the median difference and both ROI IQR-based scales."""
     median_fg = float(np.median(fg_values))
     median_bg = float(np.median(bg_values))
@@ -269,55 +246,115 @@ def compute_robust_cnr(
     denominator = float(np.hypot(iqr_fg / 1.349, iqr_bg / 1.349))
     if denominator == 0.0:
         raise ValueError(f"Foreground and background IQR are zero for {label}; rCNR is undefined.")
+    return abs(median_fg - median_bg) / denominator
 
-    signed_median_difference = median_fg - median_bg
-    rcnr = abs(signed_median_difference) / denominator
-    return {
-        "median_fg": median_fg,
-        "median_bg": median_bg,
-        "iqr_bg": iqr_bg,
-        "signed_median_difference": signed_median_difference,
-        "rcnr": float(rcnr),
-    }
+
+def slice_cnr_pair_or_none(
+    fg_values: np.ndarray,
+    bg_values: np.ndarray,
+    label: str,
+    min_slice_voxels: int = MIN_SLICE_VOXELS,
+) -> tuple[float, float] | None:
+    """Return (CNR, rCNR) for one slice, or None if the slice is not usable."""
+    if fg_values.size < min_slice_voxels or bg_values.size < min_slice_voxels:
+        return None
+    if not np.isfinite(fg_values).all() or not np.isfinite(bg_values).all():
+        return None
+    try:
+        return (
+            compute_classic_cnr(fg_values, bg_values, label),
+            compute_robust_cnr(fg_values, bg_values, label),
+        )
+    except ValueError:
+        return None
+
+
+def compute_slice_weighted_metrics(
+    hu_arr: np.ndarray,
+    feature_arr: np.ndarray,
+    fg_mask_arr: np.ndarray,
+    bg_mask_arr: np.ndarray,
+    min_slice_voxels: int = MIN_SLICE_VOXELS,
+) -> dict[str, float | int]:
+    """Average per-slice CNR/rCNR, weighted by candidate ROI area."""
+    candidate_slices = np.flatnonzero(fg_mask_arr.any(axis=(1, 2)))
+    weights: list[float] = []
+    cnr_hu_vals: list[float] = []
+    cnr_feature_vals: list[float] = []
+    rcnr_hu_vals: list[float] = []
+    rcnr_feature_vals: list[float] = []
+
+    for z in candidate_slices:
+        fg_slice = fg_mask_arr[z]
+        bg_slice = bg_mask_arr[z]
+        hu_pair = slice_cnr_pair_or_none(
+            hu_arr[z][fg_slice],
+            hu_arr[z][bg_slice],
+            "HU image",
+            min_slice_voxels=min_slice_voxels,
+        )
+        feature_pair = slice_cnr_pair_or_none(
+            feature_arr[z][fg_slice],
+            feature_arr[z][bg_slice],
+            "feature map",
+            min_slice_voxels=min_slice_voxels,
+        )
+        if hu_pair is None or feature_pair is None:
+            continue
+        weights.append(float(fg_slice.sum()))
+        cnr_hu_vals.append(hu_pair[0])
+        rcnr_hu_vals.append(hu_pair[1])
+        cnr_feature_vals.append(feature_pair[0])
+        rcnr_feature_vals.append(feature_pair[1])
+
+    n_slices_used = len(weights)
+    n_slices_skipped = int(candidate_slices.size - n_slices_used)
+    if n_slices_used == 0:
+        raise ValueError(
+            "No valid slices for CNR/rCNR "
+            f"(candidate slices: {int(candidate_slices.size)}, skipped: {n_slices_skipped})."
+        )
+
+    weight_arr = np.asarray(weights, dtype=np.float64)
+    cnr_hu = float(np.average(cnr_hu_vals, weights=weight_arr))
+    cnr_feature = float(np.average(cnr_feature_vals, weights=weight_arr))
+    rcnr_hu = float(np.average(rcnr_hu_vals, weights=weight_arr))
+    rcnr_feature = float(np.average(rcnr_feature_vals, weights=weight_arr))
+    return build_results_row(
+        cnr_hu=cnr_hu,
+        cnr_feature=cnr_feature,
+        rcnr_hu=rcnr_hu,
+        rcnr_feature=rcnr_feature,
+        foreground_voxels=int(fg_mask_arr.sum()),
+        background_voxels=int(bg_mask_arr.sum()),
+        n_slices_used=n_slices_used,
+        n_slices_skipped=n_slices_skipped,
+    )
 
 
 def build_results_row(
-    hu_classic: dict,
-    feature_classic: dict,
-    hu_robust: dict,
-    feature_robust: dict,
+    cnr_hu: float,
+    cnr_feature: float,
+    rcnr_hu: float,
+    rcnr_feature: float,
     foreground_voxels: int,
     background_voxels: int,
+    n_slices_used: int,
+    n_slices_skipped: int,
 ) -> dict[str, float | int]:
     """Build a flat result row for console output or CSV export."""
-    delta_cnr = feature_classic["cnr"] - hu_classic["cnr"]
-    delta_rcnr = feature_robust["rcnr"] - hu_robust["rcnr"]
     # Order is important here for correct CSV output
     return {
-        "mean_fg_hu": hu_classic["mean_fg"],
-        "mean_bg_hu": hu_classic["mean_bg"],
-        "std_bg_hu": hu_classic["std_bg"],
-        "cnr_hu": hu_classic["cnr"],
-        "signed_mean_difference_hu": hu_classic["signed_mean_difference"],
-        "mean_fg_feature": feature_classic["mean_fg"],
-        "mean_bg_feature": feature_classic["mean_bg"],
-        "std_bg_feature": feature_classic["std_bg"],
-        "cnr_feature": feature_classic["cnr"],
-        "signed_mean_difference_feature": feature_classic["signed_mean_difference"],
-        "median_fg_hu": hu_robust["median_fg"],
-        "median_bg_hu": hu_robust["median_bg"],
-        "iqr_bg_hu": hu_robust["iqr_bg"],
-        "rcnr_hu": hu_robust["rcnr"],
-        "signed_median_difference_hu": hu_robust["signed_median_difference"],
-        "median_fg_feature": feature_robust["median_fg"],
-        "median_bg_feature": feature_robust["median_bg"],
-        "iqr_bg_feature": feature_robust["iqr_bg"],
-        "rcnr_feature": feature_robust["rcnr"],
-        "signed_median_difference_feature": feature_robust["signed_median_difference"],
+        "cnr_hu": cnr_hu,
+        "cnr_feature": cnr_feature,
+        "rcnr_hu": rcnr_hu,
+        "rcnr_feature": rcnr_feature,
         "foreground_voxels": foreground_voxels,
         "background_voxels": background_voxels,
-        "delta_cnr": float(delta_cnr),
-        "delta_rcnr": float(delta_rcnr),
+        "n_slices_used": n_slices_used,
+        "n_slices_skipped": n_slices_skipped,
+        "delta_cnr": float(cnr_feature - cnr_hu),
+        "delta_rcnr": float(rcnr_feature - rcnr_hu),
     }
 
 
@@ -341,8 +378,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build and return the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Compute classic and robust local contrast metrics inside an adrenal ROI "
-            "using a suspicious candidate ROI as foreground."
+            "Compute slice-weighted classic and robust local contrast metrics inside "
+            "an adrenal ROI using a suspicious candidate ROI as foreground."
         )
     )
     parser.add_argument(
@@ -370,6 +407,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to the binary suspicious candidate ROI mask. It may be pasted onto the reference grid without resampling.",
     )
     parser.add_argument(
+        "--min-slice-voxels",
+        type=int,
+        default=MIN_SLICE_VOXELS,
+        help=(
+            "Minimum foreground and background voxels required on a slice "
+            "for CNR/rCNR. Slices below this threshold are skipped."
+        ),
+    )
+    parser.add_argument(
         "--csv-output",
         action="store_true",
         help="Also print one comma-separated metrics row for pipeline consumption.",
@@ -385,6 +431,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     """Run the CLI pipeline for local contrast evaluation."""
     args = build_parser().parse_args()
+    if args.min_slice_voxels < 1:
+        raise ValueError("--min-slice-voxels must be a positive integer")
     hu_path: Path = args.hu_image
     feature_path: Path = args.feature_map
     adrenal_mask_path: Path = args.adrenal_mask
@@ -396,6 +444,7 @@ def main() -> None:
     print("Adrenal mask:", adrenal_mask_path.resolve())
     print("Candidate ROI:", candidate_roi_path.resolve())
     print("STD DDOF:", STD_DDOF)
+    print("Min slice voxels:", args.min_slice_voxels)
 
     hu_image, feature_image, adrenal_mask_arr, candidate_roi_arr = load_inputs(
         hu_path=hu_path,
@@ -411,30 +460,14 @@ def main() -> None:
     print("Foreground voxels:", int(fg_mask_arr.sum()))
     print("Background voxels:", int(bg_mask_arr.sum()))
 
-    fg_hu, bg_hu = extract_masked_values(
-        hu_image,
+    hu_arr = sitk.GetArrayFromImage(hu_image).astype(np.float64)
+    feature_arr = sitk.GetArrayFromImage(feature_image).astype(np.float64)
+    results_row = compute_slice_weighted_metrics(
+        hu_arr=hu_arr,
+        feature_arr=feature_arr,
         fg_mask_arr=fg_mask_arr,
         bg_mask_arr=bg_mask_arr,
-        label="HU image",
-    )
-    fg_feature, bg_feature = extract_masked_values(
-        feature_image,
-        fg_mask_arr=fg_mask_arr,
-        bg_mask_arr=bg_mask_arr,
-        label="Feature map",
-    )
-
-    hu_classic = compute_classic_cnr(fg_hu, bg_hu, label="HU image")
-    feature_classic = compute_classic_cnr(fg_feature, bg_feature, label="feature map")
-    hu_robust = compute_robust_cnr(fg_hu, bg_hu, label="HU image")
-    feature_robust = compute_robust_cnr(fg_feature, bg_feature, label="feature map")
-    results_row = build_results_row(
-        hu_classic=hu_classic,
-        feature_classic=feature_classic,
-        hu_robust=hu_robust,
-        feature_robust=feature_robust,
-        foreground_voxels=int(fg_mask_arr.sum()),
-        background_voxels=int(bg_mask_arr.sum()),
+        min_slice_voxels=int(args.min_slice_voxels),
     )
     print_results(results_row)
     if csv_output:

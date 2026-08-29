@@ -50,7 +50,7 @@ DEFAULT_RADIOMICS_SETTINGS = {
     "voxelBatch": -1,
     "maskedKernel": True,
     "label": 1,
-    "force2D": False,
+    "force2D": True,
 #    "resampledPixelSpacing": [0.5, 0.5, 0.5],
 #    "interpolator": sitk.sitkBSpline,
 }
@@ -387,7 +387,11 @@ def process_features_and_save(
                 mask=roi_mask_sitk,
                 settings=radiomics_settings,
             )
-            output_suffix = radiomics_output_suffix
+            output_suffix = (
+                f"_binNd_kernel{radiomics_settings['kernelRadius']}"
+                if feature_name == "rootmeansquared"
+                else radiomics_output_suffix
+            )
 
         norm_arr, norm_stats = normalize_inside_mask(
             map_arr,
@@ -500,6 +504,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--force-2d",
+        action=argparse.BooleanOptionalAction,
+        default=bool(DEFAULT_RADIOMICS_SETTINGS["force2D"]),
+        help="Compute texture features in 2D (per-slice) rather than 3D.",
+    )
+    parser.add_argument(
+        "--masked-kernel",
+        action=argparse.BooleanOptionalAction,
+        default=bool(DEFAULT_RADIOMICS_SETTINGS["maskedKernel"]),
+        help="Restrict the voxel kernel to the ROI mask.",
+    )
+    parser.add_argument(
         "--raw",
         action="store_true",
         help="Also save raw feature maps. By default only normalized (0-1) maps are saved.",
@@ -524,6 +540,8 @@ def main() -> None:
     radiomics_settings["binWidth"] = float(args.bin_width)
     radiomics_settings["kernelRadius"] = int(args.kernel_radius)
     radiomics_settings["voxelBatch"] = int(args.voxel_batch)
+    radiomics_settings["force2D"] = bool(args.force_2d)
+    radiomics_settings["maskedKernel"] = bool(args.masked_kernel)
     radiomics_output_suffix = (
         f"_bin{format_number_token(args.bin_width)}"
         f"_kernel{int(args.kernel_radius)}"
