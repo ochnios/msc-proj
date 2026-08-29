@@ -20,6 +20,8 @@ from contrast_eval import (
 
 HU_VMIN = -135
 HU_VMAX = 215
+FEATURE_NORM_P_LOW = 0.5
+FEATURE_NORM_P_HIGH = 99.5
 CROP_PAD_VOXELS = 3
 SCALE_BAR_LENGTHS_MM = (10.0, 5.0, 2.0)
 OUTPUT_SUFFIXES = {".png", ".pdf"}
@@ -156,18 +158,29 @@ def compute_crop_slices(
     return slice(int(y_min), int(y_max)), slice(int(x_min), int(x_max))
 
 
-def normalize_map_inside_mask(map_arr: np.ndarray, adrenal_mask_arr: np.ndarray, label: str) -> np.ndarray:
-    """Clip map values by P1/P99 in the adrenal mask and normalize to 0-1."""
+def normalize_map_inside_mask(
+    map_arr: np.ndarray,
+    adrenal_mask_arr: np.ndarray,
+    label: str,
+    p_low: float = FEATURE_NORM_P_LOW,
+    p_high: float = FEATURE_NORM_P_HIGH,
+) -> np.ndarray:
+    """Clip map values by mask percentiles and normalize to 0-1."""
     mask_values = map_arr[adrenal_mask_arr]
     finite_values = mask_values[np.isfinite(mask_values)]
     if finite_values.size == 0:
         raise ValueError(f"{label} has no finite values inside the adrenal mask.")
 
-    p1, p99 = np.percentile(finite_values, [1.0, 99.0])
-    if not np.isfinite(p1) or not np.isfinite(p99) or p99 <= p1:
-        raise ValueError(f"{label} has invalid P1/P99 normalization range: {p1} to {p99}.")
+    value_low, value_high = np.percentile(finite_values, [p_low, p_high])
+    if not np.isfinite(value_low) or not np.isfinite(value_high) or value_high <= value_low:
+        raise ValueError(
+            f"{label} has invalid P{p_low:g}/P{p_high:g} normalization range: "
+            f"{value_low} to {value_high}."
+        )
 
-    normalized = (np.clip(map_arr, p1, p99) - p1) / (p99 - p1)
+    normalized = (np.clip(map_arr, value_low, value_high) - value_low) / (
+        value_high - value_low
+    )
     return normalized.astype(np.float32)
 
 
@@ -266,6 +279,8 @@ def render_board(
     control: bool,
     hu_vmin: float = HU_VMIN,
     hu_vmax: float = HU_VMAX,
+    feature_norm_p_low: float = FEATURE_NORM_P_LOW,
+    feature_norm_p_high: float = FEATURE_NORM_P_HIGH,
 ) -> None:
     """Render and save the four-panel visualization board."""
     if control:
@@ -317,7 +332,13 @@ def render_board(
         feature_maps.items(),
         strict=True,
     ):
-        normalized_map = normalize_map_inside_mask(map_arr, adrenal_mask_arr, label)
+        normalized_map = normalize_map_inside_mask(
+            map_arr,
+            adrenal_mask_arr,
+            label,
+            p_low=feature_norm_p_low,
+            p_high=feature_norm_p_high,
+        )
         map_crop = normalized_map[slice_z, crop_y, crop_x]
         masked_crop = np.ma.masked_where(~adrenal_crop | ~np.isfinite(map_crop), map_crop)
         feature_image = axis.imshow(
@@ -420,6 +441,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Upper bound of the HU display window.",
     )
     parser.add_argument(
+        "--feature-norm-p-low",
+        type=float,
+        default=FEATURE_NORM_P_LOW,
+        help="Lower percentile for feature-map display normalization.",
+    )
+    parser.add_argument(
+        "--feature-norm-p-high",
+        type=float,
+        default=FEATURE_NORM_P_HIGH,
+        help="Upper percentile for feature-map display normalization.",
+    )
+    parser.add_argument(
         "--show",
         action="store_true",
         help="Also display the board interactively after saving it.",
@@ -444,6 +477,11 @@ def main() -> None:
         raise ValueError("--candidate-roi is required unless --control is specified.")
     if args.hu_vmin >= args.hu_vmax:
         raise ValueError("--hu-vmin must be less than --hu-vmax.")
+    if not 0.0 <= args.feature_norm_p_low < args.feature_norm_p_high <= 100.0:
+        raise ValueError(
+            "--feature-norm-p-low and --feature-norm-p-high must satisfy "
+            "0 <= low < high <= 100."
+        )
 
     print("HU image:", args.hu_image.resolve())
     print("Adrenal mask:", args.adrenal_mask.resolve())
@@ -453,6 +491,7 @@ def main() -> None:
     print("GLCM Sum Entropy map:", args.sumentropy_map.resolve())
     print("GLRLM GLN map:", args.glrlm_glnu_map.resolve())
     print("HU window:", args.hu_vmin, args.hu_vmax)
+    print("Feature normalization percentiles:", args.feature_norm_p_low, args.feature_norm_p_high)
     print("Output:", args.output.resolve())
 
     hu_arr, adrenal_mask_arr, candidate_roi_arr, feature_maps, spacing_xyz = load_inputs(
@@ -475,6 +514,8 @@ def main() -> None:
         control=bool(args.control),
         hu_vmin=float(args.hu_vmin),
         hu_vmax=float(args.hu_vmax),
+        feature_norm_p_low=float(args.feature_norm_p_low),
+        feature_norm_p_high=float(args.feature_norm_p_high),
     )
 
 

@@ -18,7 +18,10 @@ TARGET_CASES = {
     "train_8173_a_1.nii.gz",
     "train_9278_c_2.nii.gz",
     "train_10112_a_2.nii.gz",
-    "train_19401_a_1.nii.gz"
+    "train_19401_a_1.nii.gz",
+    # control
+    "train_2240_a_2.nii.gz"
+    "train_8275_a_1.nii.gz",
 }
 
 

@@ -1,7 +1,7 @@
 # Common
 $overwrite = $false
-$inputPath = ".\data"
-$outputPath = ".\outputs"
+$inputPath = ".\final\input"
+$outputPath = ".\final\output"
 
 # Segmentation
 $device = "cpu"
@@ -12,8 +12,8 @@ $useMl = $true
 $labelBySide = @{ right = 8; left = 9 }
 
 # Radiomics
-$binWidths = @(10, 25, 50)
-$kernelRadii = @(1, 2, 3)
+$binWidths = @(25)          # PyRadiomics default
+$kernelRadii = @(1, 2, 3)   # Analyze 3 different kernels
 $featureNames = @("rootmeansquared", "sumentropy", "glrlm_glnu")
 $force2D = $true
 $maskedKernel = $true
@@ -34,36 +34,37 @@ $minSliceVoxels = 2
 # Visualization
 $huVmin = -135
 $huVmax = 215
+$featureNormPLow = 0.5
+$featureNormPHigh = 99.5
 
 # Cases: category = left/right, type = suspicious/control
 $cases = @(
     [pscustomobject]@{ caseId = "train_1345_a_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_2344_a_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_3798_a_2"; category = "right"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_4783_a_2"; category = "right"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_5260_a_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_7928_a_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_8173_a_1"; category = "right"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_9278_c_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_10112_a_2"; category = "left"; type = "suspicious" }
-    #[pscustomobject]@{ caseId = "train_19401_a_1"; category = "right"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_2344_a_2"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_3798_a_2"; category = "right"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_4783_a_2"; category = "right"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_5260_a_2"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_7928_a_2"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_8173_a_1"; category = "right"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_9278_c_2"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_10112_a_2"; category = "left"; type = "suspicious" }
+    [pscustomobject]@{ caseId = "train_19401_a_1"; category = "right"; type = "suspicious" }
     # within-subject analysis
-    #[pscustomobject]@{ caseId = "train_1345_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_2344_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_3798_a_2"; category = "left"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_4783_a_2"; category = "left"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_5260_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_5570_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_7928_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_8173_a_1"; category = "left"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_9278_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_10112_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_19401_a_1"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_1345_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_2344_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_3798_a_2"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_4783_a_2"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_5260_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_7928_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_8173_a_1"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_9278_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_10112_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_19401_a_1"; category = "left"; type = "control" }
     # external analysis
-    #[pscustomobject]@{ caseId = "train_1578_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_1578_a_2"; category = "left"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_2240_a_2"; category = "right"; type = "control" }
-    #[pscustomobject]@{ caseId = "train_2240_a_2"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_2240_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_2240_a_2"; category = "left"; type = "control" }
+    [pscustomobject]@{ caseId = "train_8275_a_1"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_8275_a_1"; category = "left"; type = "control" }
 )
 
 function Get-FeaturePaths {
@@ -355,6 +356,8 @@ foreach ($case in $cases) {
                     --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
                     --hu-vmin=$huVmin `
                     --hu-vmax=$huVmax `
+                    --feature-norm-p-low $featureNormPLow `
+                    --feature-norm-p-high $featureNormPHigh `
                     --output $boardPath `
                     --control
             }
@@ -368,6 +371,8 @@ foreach ($case in $cases) {
                     --glrlm-glnu-map $glrlmGlnuPaths.FeatureMapPath `
                     --hu-vmin=$huVmin `
                     --hu-vmax=$huVmax `
+                    --feature-norm-p-low $featureNormPLow `
+                    --feature-norm-p-high $featureNormPHigh `
                     --output $boardPath
             }
 
