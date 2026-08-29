@@ -9,6 +9,9 @@ DEFAULT_OUTPUT_ROOT = Path(".") / "outputs"
 DEFAULT_TASK = "total"
 DEFAULT_ROI_SUBSET = ["adrenal_gland_right", "adrenal_gland_left"]
 DEFAULT_USE_ML = True
+DEFAULT_ROBUST_SEGMENTATION = True
+ROBUST_RESAMPLING_ORDER = 3
+STANDARD_RESAMPLING_ORDER = 1
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="cpu",
         help="Device for inference: cpu, cuda.",
     )
+    parser.add_argument(
+        "--robust-segmentation",
+        action=argparse.BooleanOptionalAction,
+        default=DEFAULT_ROBUST_SEGMENTATION,
+        help="Enable higher-order resampling and robust cropping.",
+    )
     return parser
 
 
@@ -160,6 +169,7 @@ def main() -> None:
     print("ROI subset:", args.roi_subset)
     print("ML:", bool(args.ml))
     print("Device:", device)
+    print("Robust segmentation:", bool(args.robust_segmentation))
 
     totalsegmentator(
         input_nifti,
@@ -168,6 +178,13 @@ def main() -> None:
         roi_subset=list(args.roi_subset) if args.roi_subset else None,
         ml=bool(args.ml),
         device=device,
+        higher_order_resampling=bool(args.robust_segmentation),
+        resampling_order=(
+            ROBUST_RESAMPLING_ORDER
+            if args.robust_segmentation
+            else STANDARD_RESAMPLING_ORDER
+        ),
+        robust_crop=bool(args.robust_segmentation),
     )
 
 

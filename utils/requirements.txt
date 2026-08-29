@@ -1,0 +1,4 @@
+remotezip
+openai
+huggingface-hub
+tqdm
