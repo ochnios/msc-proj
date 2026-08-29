@@ -1,5 +1,5 @@
 # Common
-$overwrite = $false
+$overwrite = $true
 $inputPath = ".\final\input"
 $outputPath = ".\final\output"
 
@@ -57,7 +57,7 @@ $cases = @(
     [pscustomobject]@{ caseId = "train_5260_a_2"; category = "right"; type = "control" }
     [pscustomobject]@{ caseId = "train_7928_a_2"; category = "right"; type = "control" }
     [pscustomobject]@{ caseId = "train_8173_a_1"; category = "left"; type = "control" }
-    [pscustomobject]@{ caseId = "train_9278_a_2"; category = "right"; type = "control" }
+    [pscustomobject]@{ caseId = "train_9278_c_2"; category = "right"; type = "control" }
     [pscustomobject]@{ caseId = "train_10112_a_2"; category = "right"; type = "control" }
     [pscustomobject]@{ caseId = "train_19401_a_1"; category = "left"; type = "control" }
     # external analysis
