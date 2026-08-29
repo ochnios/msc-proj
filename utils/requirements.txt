@@ -1,1 +1,4 @@
-remotezip==0.12.5
+remotezip
+openai
+huggingface-hub
+tqdm
