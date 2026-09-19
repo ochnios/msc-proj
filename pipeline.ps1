@@ -17,7 +17,6 @@ $kernelRadii = @(1, 2, 3)   # Analyze 3 different kernels
 $featureNames = @("rootmeansquared", "sumentropy", "glrlm_glnu")
 $force2D = $true
 $maskedKernel = $true
-$voxelBatch = -1
 # First-order features are independent of bin width and use binNd filenames.
 $firstOrderFeatures = @("rootmeansquared")
 $unknownFirstOrderFeatures = $firstOrderFeatures | Where-Object { $_ -notin $featureNames }
@@ -228,7 +227,6 @@ foreach ($case in $cases) {
                         --features intensity $featureName `
                         --bin-width $binWidth `
                         --kernel-radius $kernelRadius `
-                        --voxel-batch=$voxelBatch `
                         $(if ($force2D) { "--force-2d" } else { "--no-force-2d" }) `
                         $(if ($maskedKernel) { "--masked-kernel" } else { "--no-masked-kernel" }) `
                         --raw
