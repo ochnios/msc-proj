@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ocena jakościowa map radiomicznych</title>
+  <style>
+    :root {
+      --ink: #1c2430;
+      --muted: #5c6777;
+      --line: #d7dde6;
+      --paper: #f4f1ea;
+      --panel: #fff;
+      --accent: #245b6b;
+      --accent-soft: #e6f1f4;
+      --warn: #8a3b12;
+      --ok: #2b6a3f;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      color: var(--ink);
+      background: var(--paper);
+      font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+    button, select, textarea { font: inherit; color: inherit; }
+    button {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      border-radius: 6px;
+      padding: 0.4rem 0.8rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(28, 36, 48, 0.45);
+      display: grid;
+      place-items: center;
+      z-index: 20;
+    }
+    .overlay.hidden { display: none; }
+    .card {
+      width: min(520px, calc(100% - 2rem));
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 1.4rem 1.5rem;
+      box-shadow: 0 16px 40px rgba(28, 36, 48, 0.18);
+    }
+    .card h1 { margin: 0 0 0.4rem; font-size: 1.25rem; }
+    .card p { margin: 0 0 1rem; color: var(--muted); }
+    .kernel-grid {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.6rem 1rem;
+      align-items: center;
+      margin-bottom: 1.1rem;
+    }
+    select {
+      min-width: 4.5rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: #fff;
+    }
+    .app {
+      height: 100%;
+      display: grid;
+      grid-template-rows: auto 1fr;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      padding: 0.65rem 1rem;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    header h1 { margin: 0; font-size: 1rem; white-space: nowrap; }
+    .meta { color: var(--muted); min-width: 0; }
+    .meta strong { color: var(--ink); }
+    .progress {
+      flex: 1;
+      height: 8px;
+      background: #e8edf2;
+      border-radius: 99px;
+      overflow: hidden;
+      min-width: 80px;
+    }
+    .progress > span {
+      display: block;
+      height: 100%;
+      background: var(--accent);
+      width: 0;
+    }
+    .count { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(340px, 420px);
+      min-height: 0;
+    }
+    .board-wrap, .form-wrap {
+      min-height: 0;
+      overflow: hidden;
+    }
+    .board-wrap {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      padding: 0.7rem;
+    }
+    .board-caption {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0 0.2rem 0.45rem;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .board-caption strong { color: var(--ink); }
+    iframe, .missing {
+      width: 100%;
+      height: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .missing {
+      display: grid;
+      place-items: center;
+      color: var(--warn);
+      padding: 1.5rem;
+      text-align: center;
+    }
+    .form-wrap {
+      overflow: auto;
+      border-left: 1px solid var(--line);
+      background: #fbfaf7;
+      padding: 0.7rem;
+    }
+    .feature {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 0.8rem;
+      margin-bottom: 0.7rem;
+    }
+    .feature.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .feature h2 {
+      margin: 0 0 0.55rem;
+      font-size: 0.95rem;
+      display: flex;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .feature h2 span { color: var(--muted); font-weight: 500; }
+    .question { margin-bottom: 0.7rem; }
+    .question p { margin: 0 0 0.3rem; }
+    .options { display: flex; flex-direction: column; gap: 0.2rem; }
+    label.opt {
+      display: flex;
+      gap: 0.45rem;
+      align-items: flex-start;
+      padding: 0.15rem 0.2rem;
+      border-radius: 4px;
+    }
+    label.opt:hover { background: var(--accent-soft); }
+    textarea {
+      width: 100%;
+      min-height: 4.2rem;
+      resize: vertical;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.4rem 0.5rem;
+    }
+    .save-status { color: var(--ok); font-size: 0.85rem; min-height: 1.1rem; }
+    .save-status.error { color: var(--warn); }
+    .hidden { display: none !important; }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; grid-template-rows: 45vh 1fr; }
+      .form-wrap { border-left: 0; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div id="setup" class="overlay">
+    <div class="card">
+      <h1>Promienie lokalnego sąsiedztwa</h1>
+      <p>Dla każdej cechy wybierz promień używany w ocenie jakościowej. Domyślnie 3.</p>
+      <div class="kernel-grid">
+        <label for="k-rms">RMS</label>
+        <select id="k-rms"></select>
+        <label for="k-glcm">GLCM-SE</label>
+        <select id="k-glcm"></select>
+        <label for="k-glrlm">GLRLM-GLN</label>
+        <select id="k-glrlm"></select>
+      </div>
+      <button id="start" class="primary" type="button">Rozpocznij ocenę</button>
+    </div>
+  </div>
+
+  <div class="app">
+    <header>
+      <h1>Ocena jakościowa</h1>
+      <div id="meta" class="meta"></div>
+      <div class="progress" aria-hidden="true"><span id="bar"></span></div>
+      <div id="count" class="count"></div>
+      <button id="prev" type="button">Poprzedni</button>
+      <button id="next" type="button">Następny</button>
+      <button id="settings" type="button">Promienie</button>
+    </header>
+    <div class="layout">
+      <section class="board-wrap">
+        <div class="board-caption">
+          <div id="caption"></div>
+          <div id="save-status" class="save-status"></div>
+        </div>
+        <iframe id="board" title="Plansza oceny wizualnej"></iframe>
+        <div id="missing" class="missing hidden"></div>
+      </section>
+      <aside id="form" class="form-wrap"></aside>
+    </div>
+  </div>
+
+  <script>
+    const KERNEL_IDS = ["rms", "glcm_se", "glrlm_gln"];
+    const kernelSelects = {
+      rms: document.getElementById("k-rms"),
+      glcm_se: document.getElementById("k-glcm"),
+      glrlm_gln: document.getElementById("k-glrlm"),
+    };
+
+    let session = null;
+    let stepIndex = 0;
+    let noteTimer = null;
+    let saveTimer = null;
+
+    function $(id) { return document.getElementById(id); }
+
+    function answerKey(caseItem, featureId) {
+      return `${caseItem.case_id}|${caseItem.side}|${featureId}`;
+    }
+
+    function fillKernelSelects(kernels) {
+      for (const [id, select] of Object.entries(kernelSelects)) {
+        select.innerHTML = "";
+        for (const value of [1, 2, 3]) {
+          const option = document.createElement("option");
+          option.value = String(value);
+          option.textContent = String(value);
+          if (Number(kernels[id]) === value) option.selected = true;
+          select.appendChild(option);
+        }
+      }
+    }
+
+    function selectedKernels() {
+      return Object.fromEntries(
+        KERNEL_IDS.map((id) => [id, Number(kernelSelects[id].value)])
+      );
+    }
+
+    function completedCount() {
+      return Object.values(session.answers).filter((answer) =>
+        answer.q1 && answer.q2 && answer.q3
+      ).length;
+    }
+
+    function currentObservation() {
+      return session.observations[stepIndex];
+    }
+
+    function renderMeta() {
+      const item = currentObservation();
+      const done = completedCount();
+      $("meta").innerHTML =
+        `<strong>${item.feature_label}</strong> · ${stepIndex + 1}/${session.observation_count} · ` +
+        `${item.case_id} · ${item.side} · ${item.group_label}`;
+      $("count").textContent = `${done}/${session.observation_count}`;
+      $("bar").style.width = `${(100 * done) / session.observation_count}%`;
+      $("prev").disabled = stepIndex === 0;
+      $("next").disabled = stepIndex === session.observation_count - 1;
+    }
+
+    function renderBoard() {
+      const item = currentObservation();
+      $("caption").innerHTML =
+        `${item.feature_label} · r=${item.kernel} · panel ${item.panel}`;
+      if (item.board_exists) {
+        $("board").classList.remove("hidden");
+        $("missing").classList.add("hidden");
+        $("board").src = `/board/${item.case_id}/${item.side}/${item.feature_id}/${item.kernel}`;
+      } else {
+        $("board").classList.add("hidden");
+        $("missing").classList.remove("hidden");
+        $("missing").textContent =
+          `Brak planszy: ${item.case_id} ${item.side} ${item.feature_id}, kernel ${item.kernel}`;
+      }
+    }
+
+    function renderForm() {
+      const item = currentObservation();
+      const questions = session.questions[item.group];
+      const answer = session.answers[answerKey(item, item.feature_id)];
+      const options = (field) => session.answer_options.map((option) => `
+        <label class="opt">
+          <input type="radio" name="${item.feature_id}-${field}" value="${option}"
+            ${answer[field] === option ? "checked" : ""}>
+          <span>${option}</span>
+        </label>
+      `).join("");
+      $("form").innerHTML = `
+        <article class="feature active">
+          <h2>${item.feature_label} <span>r=${item.kernel} · panel ${item.panel}</span></h2>
+          <div class="question"><p>1. ${questions[0]}</p><div class="options">${options("q1")}</div></div>
+          <div class="question"><p>2. ${questions[1]}</p><div class="options">${options("q2")}</div></div>
+          <div class="question"><p>3. ${questions[2]}</p><div class="options">${options("q3")}</div></div>
+          <textarea data-notes="${item.feature_id}" placeholder="Notatka (opcjonalnie)">${answer.notes}</textarea>
+        </article>
+      `;
+    }
+
+    function setStatus(text, isError) {
+      const node = $("save-status");
+      node.textContent = text;
+      node.classList.toggle("error", Boolean(isError));
+    }
+
+    async function saveAnswer(featureId) {
+      const item = currentObservation();
+      const answer = session.answers[answerKey(item, featureId)];
+      const response = await fetch("/api/answer", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          case_id: item.case_id,
+          side: item.side,
+          feature: featureId,
+          ...answer,
+        }),
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({ error: "Zapis nieudany" }));
+        throw new Error(payload.error || "Zapis nieudany");
+      }
+      setStatus("Zapisano CSV");
+      renderMeta();
+    }
+
+    function queueSave(featureId) {
+      clearTimeout(saveTimer);
+      setStatus("Zapisywanie…");
+      saveTimer = setTimeout(() => {
+        saveAnswer(featureId).catch((error) => setStatus(error.message, true));
+      }, 200);
+    }
+
+    function bindForm() {
+      $("form").onchange = (event) => {
+        const input = event.target;
+        if (input.type !== "radio") return;
+        const [featureId, field] = input.name.split("-");
+        const item = currentObservation();
+        session.answers[answerKey(item, featureId)][field] = input.value;
+        queueSave(featureId);
+      };
+      $("form").oninput = (event) => {
+        const area = event.target;
+        if (!(area instanceof HTMLTextAreaElement)) return;
+        const featureId = area.dataset.notes;
+        const item = currentObservation();
+        session.answers[answerKey(item, featureId)].notes = area.value;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => queueSave(featureId), 400);
+      };
+    }
+
+    function showStep() {
+      renderMeta();
+      renderBoard();
+      renderForm();
+    }
+
+    async function loadSession() {
+      const response = await fetch("/api/session");
+      session = await response.json();
+      const storedIndex = Number(localStorage.getItem("qualitative_eval_step") || 0);
+      stepIndex = Number.isInteger(storedIndex)
+        ? Math.min(Math.max(storedIndex, 0), session.observation_count - 1)
+        : 0;
+      fillKernelSelects(session.kernels);
+      const hasAnswers = Object.values(session.answers).some(
+        (answer) => answer.q1 || answer.q2 || answer.q3 || answer.notes
+      );
+      $("start").textContent = hasAnswers ? "Kontynuuj ocenę" : "Rozpocznij ocenę";
+      showStep();
+    }
+
+    $("start").onclick = async () => {
+      const response = await fetch("/api/kernels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(selectedKernels()),
+      });
+      session = await response.json();
+      $("setup").classList.add("hidden");
+      showStep();
+    };
+    $("settings").onclick = () => $("setup").classList.remove("hidden");
+    $("prev").onclick = () => {
+      if (stepIndex > 0) {
+        stepIndex -= 1;
+        localStorage.setItem("qualitative_eval_step", String(stepIndex));
+        showStep();
+      }
+    };
+    $("next").onclick = () => {
+      if (stepIndex < session.observation_count - 1) {
+        stepIndex += 1;
+        localStorage.setItem("qualitative_eval_step", String(stepIndex));
+        showStep();
+      }
+    };
+    document.addEventListener("keydown", (event) => {
+      if (event.target instanceof HTMLTextAreaElement) return;
+      if ($("setup").classList.contains("hidden") === false) return;
+      if (event.key === "ArrowLeft") $("prev").click();
+      if (event.key === "ArrowRight") $("next").click();
+    });
+
+    bindForm();
+    loadSession().catch((error) => setStatus(error.message, true));
+  </script>
+</body>
+</html>
