@@ -39,20 +39,20 @@ CSV_FIELDS = (
 
 QUESTIONS = {
     "suspicious": (
-        "Czy mapa przedstawia w obrębie ręcznie wyznaczonego ROI spójny wzorzec "
-        "odróżniający się od pozostałej części nadnercza?",
-        "Czy przestrzenny rozkład niejednorodności na mapie odpowiada różnicom "
-        "intensywności widocznym na obrazie HU?",
-        "Czy na mapie widoczne są efekty brzegowe lub wzorce związane z geometrią "
-        "maski nadnercza?",
+        "Czy na mapie cechy przybliżony obszar podejrzany wyróżnia się na tle "
+        "pozostałej części nadnercza bardziej niż na oryginalnym obrazie?",
+        "Czy lokalizacja i układ przestrzenny wzorców na mapie cechy odpowiadają "
+        "różnicom intensywności widocznym na oryginalnym obrazie?",
+        "Czy wzorce widoczne na mapie cechy wykazują związek z granicą lub "
+        "geometrią maski nadnercza?",
     ),
     "contralateral": (
-        "Czy mapa przedstawia lokalny, spójny wzorzec odróżniający się od pozostałej "
-        "części nadnercza i mogący sprawiać wrażenie nieprawidłowości?",
-        "Czy przestrzenny rozkład niejednorodności na mapie odpowiada różnicom "
-        "intensywności widocznym na obrazie HU?",
-        "Czy na mapie widoczne są efekty brzegowe lub wzorce związane z geometrią "
-        "maski nadnercza?",
+        "Czy mapa cechy przedstawia wzorzec odróżniający się od pozostałej części "
+        "nadnercza mogący sprawiać wrażenie nieprawidłowości?",
+        "Czy lokalizacja i układ przestrzenny wzorców na mapie cechy odpowiadają "
+        "różnicom intensywności widocznym na oryginalnym obrazie?",
+        "Czy wzorce widoczne na mapie cechy wykazują związek z granicą lub "
+        "geometrią maski nadnercza?",
     ),
 }
 
