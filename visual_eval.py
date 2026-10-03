@@ -49,24 +49,16 @@ def read_image(path: Path, pixel_id: int) -> sitk.Image:
     return sitk.ReadImage(str(path), pixel_id)
 
 
-def load_inputs(
+def load_labeled_maps(
     hu_path: Path,
     adrenal_mask_path: Path,
     candidate_roi_path: Path | None,
-    rms_map_path: Path | None = None,
-    sumentropy_map_path: Path | None = None,
-    glrlm_glnu_map_path: Path | None = None,
+    feature_paths: dict[str, Path],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, np.ndarray], tuple[float, float, float]]:
-    """Load inputs and validate their geometries against the HU image."""
-    feature_paths = {
-        label: path
-        for label, path in (
-            ("RMS", rms_map_path),
-            ("GLCM Sum Entropy", sumentropy_map_path),
-            ("GLRLM GLN", glrlm_glnu_map_path),
-        )
-        if path is not None
-    }
+    """Load HU, masks, and labeled feature maps on the HU geometry.
+
+    Dictionary order is preserved and becomes panel order in ``render_board``.
+    """
     if not feature_paths:
         raise ValueError("At least one feature map path is required.")
 
@@ -115,6 +107,32 @@ def load_inputs(
         None if candidate_roi_arr is None else candidate_roi_arr.astype(bool),
         feature_maps,
         hu_image.GetSpacing(),
+    )
+
+
+def load_inputs(
+    hu_path: Path,
+    adrenal_mask_path: Path,
+    candidate_roi_path: Path | None,
+    rms_map_path: Path | None = None,
+    sumentropy_map_path: Path | None = None,
+    glrlm_glnu_map_path: Path | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, np.ndarray], tuple[float, float, float]]:
+    """Load the standard feature maps and validate them against the HU image."""
+    feature_paths = {
+        label: path
+        for label, path in (
+            ("RMS", rms_map_path),
+            ("GLCM Sum Entropy", sumentropy_map_path),
+            ("GLRLM GLN", glrlm_glnu_map_path),
+        )
+        if path is not None
+    }
+    return load_labeled_maps(
+        hu_path=hu_path,
+        adrenal_mask_path=adrenal_mask_path,
+        candidate_roi_path=candidate_roi_path,
+        feature_paths=feature_paths,
     )
 
 
